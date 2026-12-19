@@ -16,6 +16,8 @@ import type {
   RepositoryTreeResponse,
 } from './types/github'
 
+const HEALTH_POLL_INTERVAL_MS = 30_000
+
 export default function App() {
   const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'offline'>(
     'checking',
@@ -39,17 +41,39 @@ export default function App() {
 
   useEffect(() => {
     let mounted = true
-    fetchHealth()
-      .then((data) => {
+    let inFlight = false
+
+    const checkBackendHealth = async () => {
+      if (inFlight || document.visibilityState === 'hidden') return
+      inFlight = true
+      try {
+        const data = await fetchHealth()
         if (mounted) {
           setBackendStatus(data.status === 'ok' ? 'online' : 'offline')
         }
-      })
-      .catch(() => {
+      } catch {
         if (mounted) setBackendStatus('offline')
-      })
+      } finally {
+        inFlight = false
+      }
+    }
+
+    void checkBackendHealth()
+    const intervalId = window.setInterval(() => {
+      void checkBackendHealth()
+    }, HEALTH_POLL_INTERVAL_MS)
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void checkBackendHealth()
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
     return () => {
       mounted = false
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [])
 
@@ -97,6 +121,8 @@ export default function App() {
     async (path: string) => {
       if (!repository) return
 
+      // Invalidate any pending file request BEFORE checking the cache
+      const requestId = ++activeFileRequestRef.current
       setSelectedPath(path)
       setFileError(null)
 
@@ -108,7 +134,6 @@ export default function App() {
         return
       }
 
-      const requestId = ++activeFileRequestRef.current
       setFileLoading(true)
       setFileContent(null)
 

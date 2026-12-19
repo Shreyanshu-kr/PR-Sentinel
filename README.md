@@ -97,6 +97,8 @@ PR-Sentinel/
 
 ### First-Time Installation
 
+From the **`PR-Sentinel` repository root**:
+
 **Backend:**
 ```powershell
 cd backend
@@ -105,17 +107,23 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 Copy-Item .env.example .env
+cd ..
 ```
+
+*(Dependencies in `backend/requirements.txt` are pinned to tested versions for reproducible installs.)*
 
 **Frontend:**
 ```powershell
 cd frontend
-npm install
+npm ci
+cd ..
 ```
 
-*(If PowerShell blocks `Activate.ps1`, run once: `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`.)*
+*(Use `npm install` instead of `npm ci` if you are adding or updating packages. If PowerShell blocks `Activate.ps1`, run once: `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`.)*
 
 ### Run Both Applications (Two PowerShell Windows)
+
+Open both windows in the **`PR-Sentinel` repository root**:
 
 **Window 1 — Backend (FastAPI):**
 ```powershell
@@ -137,17 +145,22 @@ Open:
 
 ### Run Tests & Build
 
+From the **`PR-Sentinel` repository root**:
+
 **Backend tests:**
 ```powershell
 cd backend
 .\.venv\Scripts\Activate.ps1
 python -m unittest discover -s tests -v
+cd ..
 ```
 
-**Frontend type-check & production build:**
+**Frontend tests, type-check & production build:**
 ```powershell
 cd frontend
+npm test
 npm run build
+cd ..
 ```
 
 ---
