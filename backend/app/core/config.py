@@ -15,7 +15,7 @@ def _parse_origins(raw: str) -> List[str]:
 @dataclass(frozen=True)
 class Settings:
     app_name: str = os.getenv("APP_NAME", "PR Sentinel API")
-    app_version: str = os.getenv("APP_VERSION", "0.1.0")
+    app_version: str = os.getenv("APP_VERSION", "0.2.0")
     environment: str = os.getenv("ENVIRONMENT", "development")
     cors_origins: List[str] = field(
         default_factory=lambda: _parse_origins(
@@ -25,6 +25,21 @@ class Settings:
             )
         )
     )
+    github_api_base_url: str = os.getenv(
+        "GITHUB_API_BASE_URL", "https://api.github.com"
+    ).rstrip("/")
+    github_request_timeout: float = float(
+        os.getenv("GITHUB_REQUEST_TIMEOUT", "10.0")
+    )
+    github_max_file_bytes: int = int(
+        os.getenv("GITHUB_MAX_FILE_BYTES", str(256 * 1024))
+    )
+    github_max_tree_items: int = int(
+        os.getenv("GITHUB_MAX_TREE_ITEMS", "1000")
+    )
+    # Optional: set GITHUB_TOKEN in backend/.env for higher rate limits.
+    # Never expose this token to the frontend or log it.
+    github_token: str | None = os.getenv("GITHUB_TOKEN") or None
 
 
 settings = Settings()

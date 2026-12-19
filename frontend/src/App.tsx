@@ -1,134 +1,215 @@
-import { useCallback, useEffect, useState } from 'react'
-
-interface HealthResponse {
-  status: string
-  service: string
-  version: string
-  environment: string
-  timestamp: string
-}
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
-const HEALTH_URL = `${API_BASE_URL}/api/health`
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ShieldCheck } from 'lucide-react'
+import CodeViewer from './components/github/CodeViewer'
+import RepositoryExplorer from './components/github/RepositoryExplorer'
+import RepositoryInput from './components/github/RepositoryInput'
+import RepositoryOverview from './components/github/RepositoryOverview'
+import {
+  fetchHealth,
+  fetchRepository,
+  fetchRepositoryFile,
+  fetchRepositoryTree,
+} from './services/githubApi'
+import type {
+  FileContentResponse,
+  RepositoryInfo,
+  RepositoryTreeResponse,
+} from './types/github'
 
 export default function App() {
-  const [health, setHealth] = useState<HealthResponse | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'offline'>(
+    'checking',
+  )
 
-  const checkHealth = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const response = await fetch(HEALTH_URL)
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`)
-      }
-      const data: HealthResponse = await response.json()
-      setHealth(data)
-    } catch (err) {
-      setHealth(null)
-      setError(err instanceof Error ? err.message : 'Unable to reach backend API')
-    } finally {
-      setLoading(false)
+  const [repoLoading, setRepoLoading] = useState(false)
+  const [repoError, setRepoError] = useState<string | null>(null)
+  const [repository, setRepository] = useState<RepositoryInfo | null>(null)
+
+  const [treeLoading, setTreeLoading] = useState(false)
+  const [tree, setTree] = useState<RepositoryTreeResponse | null>(null)
+
+  const [selectedPath, setSelectedPath] = useState<string | null>(null)
+  const [fileLoading, setFileLoading] = useState(false)
+  const [fileError, setFileError] = useState<string | null>(null)
+  const [fileContent, setFileContent] = useState<FileContentResponse | null>(null)
+
+  const fileCacheRef = useRef<Map<string, FileContentResponse>>(new Map())
+  const activeRepoRequestRef = useRef(0)
+  const activeFileRequestRef = useRef(0)
+
+  useEffect(() => {
+    let mounted = true
+    fetchHealth()
+      .then((data) => {
+        if (mounted) {
+          setBackendStatus(data.status === 'ok' ? 'online' : 'offline')
+        }
+      })
+      .catch(() => {
+        if (mounted) setBackendStatus('offline')
+      })
+    return () => {
+      mounted = false
     }
   }, [])
 
-  useEffect(() => {
-    void checkHealth()
-  }, [checkHealth])
+  const handleAnalyzeRepository = useCallback(async (url: string) => {
+    const requestId = ++activeRepoRequestRef.current
+    activeFileRequestRef.current += 1
 
-  const isHealthy = health?.status === 'ok'
+    setRepoLoading(true)
+    setRepoError(null)
+    setTreeLoading(true)
+    setRepository(null)
+    setTree(null)
+    setSelectedPath(null)
+    setFileContent(null)
+    setFileError(null)
+    fileCacheRef.current.clear()
+
+    try {
+      const repoInfo = await fetchRepository(url)
+      if (activeRepoRequestRef.current !== requestId) return
+      setRepository(repoInfo)
+      setRepoLoading(false)
+
+      const repoTree = await fetchRepositoryTree(
+        repoInfo.owner,
+        repoInfo.name,
+        repoInfo.default_branch,
+      )
+      if (activeRepoRequestRef.current !== requestId) return
+      setTree(repoTree)
+    } catch (err) {
+      if (activeRepoRequestRef.current !== requestId) return
+      setRepoError(
+        err instanceof Error ? err.message : 'Failed to analyze repository.',
+      )
+      setRepoLoading(false)
+    } finally {
+      if (activeRepoRequestRef.current === requestId) {
+        setTreeLoading(false)
+      }
+    }
+  }, [])
+
+  const handleSelectFile = useCallback(
+    async (path: string) => {
+      if (!repository) return
+
+      setSelectedPath(path)
+      setFileError(null)
+
+      const cacheKey = `${repository.owner}/${repository.name}@${repository.default_branch}:${path}`
+      const cached = fileCacheRef.current.get(cacheKey)
+      if (cached) {
+        setFileLoading(false)
+        setFileContent(cached)
+        return
+      }
+
+      const requestId = ++activeFileRequestRef.current
+      setFileLoading(true)
+      setFileContent(null)
+
+      try {
+        const result = await fetchRepositoryFile(
+          repository.owner,
+          repository.name,
+          repository.default_branch,
+          path,
+        )
+        if (activeFileRequestRef.current !== requestId) return
+        fileCacheRef.current.set(cacheKey, result)
+        setFileContent(result)
+      } catch (err) {
+        if (activeFileRequestRef.current !== requestId) return
+        setFileError(
+          err instanceof Error ? err.message : 'Unable to load source file.',
+        )
+      } finally {
+        if (activeFileRequestRef.current === requestId) {
+          setFileLoading(false)
+        }
+      }
+    },
+    [repository],
+  )
 
   return (
-    <main className="min-h-screen flex items-center justify-center p-6">
-      <section className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900/80 p-8 shadow-xl">
-        <div className="mb-6">
-          <p className="text-xs font-semibold uppercase tracking-widest text-indigo-400">
-            Initial Setup
-          </p>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight text-white">
-            PR Sentinel
-          </h1>
-          <p className="mt-2 text-sm text-slate-400">
-            AI-Powered Code Review &amp; Repository Intelligence Platform
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-slate-300">
-              Backend Health Check
-            </span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                loading
-                  ? 'bg-slate-800 text-slate-300'
-                  : isHealthy
-                    ? 'bg-emerald-500/15 text-emerald-400'
-                    : 'bg-rose-500/15 text-rose-400'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  loading
-                    ? 'bg-slate-400 animate-pulse'
-                    : isHealthy
-                      ? 'bg-emerald-400'
-                      : 'bg-rose-400'
-                }`}
-              />
-              {loading ? 'Checking' : isHealthy ? 'Connected' : 'Offline'}
-            </span>
+    <div className="min-h-screen bg-slate-950 text-slate-100">
+      <header className="sticky top-0 z-10 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-base font-bold leading-none tracking-tight text-white">
+                PR Sentinel
+              </h1>
+              <p className="mt-1 text-xs text-slate-400">
+                Repository Intelligence Platform · Phase 2
+              </p>
+            </div>
           </div>
 
-          <p className="mt-2 text-xs text-slate-500 font-mono">
-            GET {HEALTH_URL}
-          </p>
-
-          {error && (
-            <div className="mt-4 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
-              {error}. Make sure the FastAPI backend is running on port 8000.
-            </div>
-          )}
-
-          {health && (
-            <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-              <div>
-                <dt className="text-xs text-slate-500">Service</dt>
-                <dd className="font-medium text-slate-200">{health.service}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-500">Version</dt>
-                <dd className="font-medium text-slate-200">{health.version}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-500">Environment</dt>
-                <dd className="font-medium text-slate-200">{health.environment}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-500">Status</dt>
-                <dd className="font-medium text-emerald-400">{health.status}</dd>
-              </div>
-              <div className="col-span-2">
-                <dt className="text-xs text-slate-500">Server Time (UTC)</dt>
-                <dd className="font-mono text-xs text-slate-300">
-                  {health.timestamp}
-                </dd>
-              </div>
-            </dl>
-          )}
+          <div
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+              backendStatus === 'online'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                : backendStatus === 'offline'
+                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                  : 'border-slate-700 bg-slate-900 text-slate-400'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                backendStatus === 'online'
+                  ? 'bg-emerald-400'
+                  : backendStatus === 'offline'
+                    ? 'bg-rose-400'
+                    : 'bg-slate-400 animate-pulse'
+              }`}
+            />
+            {backendStatus === 'online'
+              ? 'API Online'
+              : backendStatus === 'offline'
+                ? 'API Offline'
+                : 'Connecting'}
+          </div>
         </div>
+      </header>
 
-        <button
-          type="button"
-          onClick={() => void checkHealth()}
-          disabled={loading}
-          className="mt-6 w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-        >
-          {loading ? 'Checking...' : 'Re-check Backend'}
-        </button>
-      </section>
-    </main>
+      <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
+        <RepositoryInput
+          loading={repoLoading}
+          error={repoError}
+          onAnalyze={(url) => void handleAnalyzeRepository(url)}
+        />
+
+        {repository && (
+          <>
+            <RepositoryOverview repository={repository} />
+
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
+              <RepositoryExplorer
+                tree={tree}
+                loading={treeLoading}
+                selectedPath={selectedPath}
+                onSelectFile={(path) => void handleSelectFile(path)}
+              />
+
+              <CodeViewer
+                file={fileContent}
+                loading={fileLoading}
+                error={fileError}
+                selectedPath={selectedPath}
+              />
+            </div>
+          </>
+        )}
+      </main>
+    </div>
   )
 }

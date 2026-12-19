@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routes.github import router as github_router
 from app.api.routes.health import router as health_router
 from app.core.config import settings
 
@@ -9,7 +10,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
-        description="Backend API for PR Sentinel (initial setup).",
+        description="Backend API for PR Sentinel (Phase 2: GitHub Repository Integration).",
     )
 
     # Allow the local Vite dev server to call this API from the browser
@@ -23,6 +24,7 @@ def create_app() -> FastAPI:
 
     # Register API routes under /api
     app.include_router(health_router, prefix="/api")
+    app.include_router(github_router, prefix="/api")
 
     @app.get("/")
     def root() -> dict[str, str]:
