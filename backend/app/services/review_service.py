@@ -196,12 +196,60 @@ def build_review_prompt(
     )
 
 
+_SEVERITY_RANK: dict[str, int] = {
+    "critical": 4,
+    "high": 3,
+    "medium": 2,
+    "low": 1,
+}
+
+
+def _normalize_whitespace(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _is_evidence_in_source(evidence: str, source_code: str, normalized_source: str) -> bool:
+    """Verify that a finding's evidence excerpt actually exists in the submitted source."""
+    excerpt = evidence.strip()
+    if not excerpt:
+        return False
+    if excerpt in source_code:
+        return True
+    normalized_excerpt = _normalize_whitespace(excerpt)
+    return bool(normalized_excerpt) and normalized_excerpt in normalized_source
+
+
+def _deduplicate_findings(findings: list[ReviewFinding]) -> list[ReviewFinding]:
+    """Conservatively remove duplicate findings describing the same root issue."""
+    best_by_key: dict[tuple[str, str, Optional[int], str], ReviewFinding] = {}
+    order: list[tuple[str, str, Optional[int], str]] = []
+
+    for finding in findings:
+        normalized_title = _normalize_whitespace(finding.title).lower()
+        normalized_evidence = (
+            _normalize_whitespace(finding.evidence).lower()
+            if finding.line_number is None
+            else ""
+        )
+        key = (finding.category, normalized_title, finding.line_number, normalized_evidence)
+
+        existing = best_by_key.get(key)
+        if existing is None:
+            best_by_key[key] = finding
+            order.append(key)
+        elif _SEVERITY_RANK[finding.severity] > _SEVERITY_RANK[existing.severity]:
+            best_by_key[key] = finding
+
+    return [best_by_key[key] for key in order]
+
+
 def _parse_and_normalize_response(
     raw_text: str,
     submitted_file_path: str,
+    source_code: str,
     total_lines: int,
 ) -> FileReviewResponse:
-    """Parse JSON from the provider, validate strictly with Pydantic, and normalize fields."""
+    """Parse JSON from the provider, validate strictly, verify evidence, and deduplicate."""
     try:
         parsed: Any = json.loads(raw_text)
     except ValueError as exc:
@@ -220,12 +268,25 @@ def _parse_and_normalize_response(
             "AI provider response must contain a 'findings' list."
         )
 
-    normalized_findings: list[dict[str, Any]] = []
+    normalized_source = _normalize_whitespace(source_code)
+    validated_findings: list[ReviewFinding] = []
+
     for entry in raw_findings:
         if not isinstance(entry, dict):
             raise AIProviderResponseError(
                 "Each finding in the AI provider response must be an object."
             )
+
+        raw_evidence = entry.get("evidence")
+        if not isinstance(raw_evidence, str):
+            # Missing/non-string evidence: safely discard instead of presenting unbacked finding
+            continue
+        clean_evidence = raw_evidence.strip()
+        if len(clean_evidence) > 500 or not _is_evidence_in_source(
+            clean_evidence, source_code, normalized_source
+        ):
+            # Discard findings with fabricated, empty, or oversized evidence
+            continue
 
         line_number = entry.get("line_number")
         if line_number is not None:
@@ -238,31 +299,50 @@ def _parse_and_normalize_response(
             ):
                 line_number = None
 
-        normalized_findings.append(
-            {
-                "title": entry.get("title"),
-                "description": entry.get("description"),
-                "severity": entry.get("severity"),
-                "confidence": entry.get("confidence"),
-                "category": entry.get("category"),
-                "file_path": submitted_file_path,
-                "line_number": line_number,
-                "evidence": entry.get("evidence"),
-                "suggestion": entry.get("suggestion"),
-            }
+        raw_severity = entry.get("severity")
+        severity = raw_severity.strip().lower() if isinstance(raw_severity, str) else raw_severity
+
+        raw_confidence = entry.get("confidence")
+        confidence = (
+            raw_confidence.strip().lower()
+            if isinstance(raw_confidence, str)
+            else raw_confidence
         )
 
+        raw_category = entry.get("category")
+        category = raw_category.strip().lower() if isinstance(raw_category, str) else raw_category
+
+        try:
+            finding = ReviewFinding.model_validate(
+                {
+                    "title": entry.get("title"),
+                    "description": entry.get("description"),
+                    "severity": severity,
+                    "confidence": confidence,
+                    "category": category,
+                    "file_path": submitted_file_path,
+                    "line_number": line_number,
+                    "evidence": clean_evidence,
+                    "suggestion": entry.get("suggestion"),
+                }
+            )
+        except ValidationError as exc:
+            raise AIProviderResponseError(
+                "AI provider returned a response that failed schema validation."
+            ) from exc
+
+        validated_findings.append(finding)
+
+    deduplicated_findings = _deduplicate_findings(validated_findings)
+
     try:
-        validated_findings = [
-            ReviewFinding.model_validate(item) for item in normalized_findings
-        ]
-        # Enforce overall_status deterministically based on findings count
-        overall_status = "needs_attention" if validated_findings else "passed"
+        # Enforce overall_status deterministically based on accepted findings count
+        overall_status = "needs_attention" if deduplicated_findings else "passed"
         return FileReviewResponse.model_validate(
             {
                 "summary": parsed.get("summary"),
                 "overall_status": overall_status,
-                "findings": validated_findings,
+                "findings": deduplicated_findings,
             }
         )
     except ValidationError as exc:
@@ -285,5 +365,6 @@ def review_file(
     return _parse_and_normalize_response(
         raw_text=raw_response,
         submitted_file_path=file_path,
+        source_code=source_code,
         total_lines=total_lines,
     )
