@@ -35,6 +35,9 @@ REVIEW FOCUS:
 
 OUTPUT RULES:
 - Return ONLY a valid JSON object matching the required schema.
+- For EVERY finding, include:
+  - evidence: a short, EXACT verbatim excerpt copied from the submitted source code (do NOT include the added line-number prefix, and NEVER invent code).
+  - confidence: "high" (direct, unambiguous evidence), "medium" (reasonable evidence with some uncertainty), or "low" (limited evidence). Do NOT confuse confidence with severity.
 - Prioritize genuine, actionable issues supported by the submitted source code; avoid speculative or duplicate findings.
 - Do NOT apply recommendations that are inappropriate for the identified programming language.
 - NEVER invent line numbers. Set line_number to a 1-based integer within the file, or null if uncertain.
@@ -240,9 +243,11 @@ def _parse_and_normalize_response(
                 "title": entry.get("title"),
                 "description": entry.get("description"),
                 "severity": entry.get("severity"),
+                "confidence": entry.get("confidence"),
                 "category": entry.get("category"),
                 "file_path": submitted_file_path,
                 "line_number": line_number,
+                "evidence": entry.get("evidence"),
                 "suggestion": entry.get("suggestion"),
             }
         )

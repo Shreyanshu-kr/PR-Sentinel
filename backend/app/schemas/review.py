@@ -3,6 +3,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 SeverityLevel = Literal["critical", "high", "medium", "low"]
+ConfidenceLevel = Literal["high", "medium", "low"]
 FindingCategory = Literal["bug", "security", "performance", "code_quality"]
 OverallStatus = Literal["passed", "needs_attention"]
 
@@ -27,9 +28,16 @@ class ReviewFinding(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     description: str = Field(..., min_length=1, max_length=2000)
     severity: SeverityLevel
+    confidence: ConfidenceLevel
     category: FindingCategory
     file_path: str = Field(..., min_length=1, max_length=500)
     line_number: Optional[int] = Field(default=None, ge=1)
+    evidence: str = Field(
+        ...,
+        min_length=1,
+        max_length=500,
+        description="Short exact excerpt from the submitted source code supporting this finding.",
+    )
     suggestion: str = Field(..., min_length=1, max_length=2000)
 
 
