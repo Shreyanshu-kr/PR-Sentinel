@@ -2,8 +2,8 @@
 
 **AI-Powered Code Review & Repository Intelligence Platform**
 
-> Current stage: **Phase 3.1 — Gemini-Powered AI Code Review Engine (Single-File API)**  
-> Analyze any public GitHub repository, inspect its metadata, browse files, safely read source code, and run single-file AI code reviews via the backend Gemini API.  
+> Current stage: **Phase 3.2 — Advanced AI Code Analysis & Finding Reliability**  
+> Analyze public GitHub repositories, browse source files, and run language-aware, evidence-backed single-file AI code reviews via the backend Gemini API.  
 > Full repository AI review, RAG, GitHub OAuth, and PostgreSQL will be added in later phases.
 
 ---
@@ -26,10 +26,12 @@
   - Hierarchical collapsible file explorer with search filter & file-type icons
   - Line-numbered, read-only source code viewer with safe React-node syntax highlighting and copy button
 
-### Phase 3.1 (Gemini AI Code Review Engine)
+### Phase 3.1 & 3.2 (Gemini AI Code Review Engine)
 - Modular `AIReviewProvider` interface (`backend/app/services/ai_provider.py`) so additional AI providers can be added later without rewriting review logic
 - `GeminiReviewProvider` (`backend/app/services/gemini_provider.py`) calling the Gemini REST API with `x-goog-api-key` header (never in URL query strings) and structured JSON `responseSchema`
-- `review_service.py` with prompt-injection resistance, untrusted-code delimiters, strict Pydantic validation, and line-number bounds normalization
+- Language-aware analysis for Python, JavaScript, TypeScript, Java, C, C++, HTML, CSS, SQL, and other languages (cautiously handling ambiguous extensions such as `.h`)
+- Finding `evidence` verification (discards findings with missing or fabricated excerpts not present in the submitted source) and `confidence` scoring (`high`, `medium`, `low`)
+- Conservative duplicate-finding reduction, severity/confidence case normalization, line-number bounds validation, and prompt-injection resistance
 - Single-file review endpoint: `POST /api/review/file`
 
 ---
@@ -220,11 +222,13 @@ Run an AI code review on a single submitted source file using Gemini.
   "findings": [
     {
       "title": "Potential SQL injection vulnerability",
-      "description": "Explanation of the potential issue",
+      "description": "User input appears concatenated directly into a SQL query string.",
       "severity": "high",
+      "confidence": "high",
       "category": "security",
       "file_path": "backend/app/example.py",
       "line_number": 25,
+      "evidence": "cursor.execute('SELECT * FROM users WHERE name = ' + name)",
       "suggestion": "Use parameterized queries instead."
     }
   ]
@@ -245,10 +249,13 @@ Invoke-RestMethod -Method Post `
   -Body $body | ConvertTo-Json -Depth 5
 ```
 
-- Supported severities: `critical`, `high`, `medium`, `low`
-- Supported categories: `bug`, `security`, `performance`, `code_quality`
-- `overall_status` is `needs_attention` when one or more findings are returned, or `passed` when `findings` is empty.
-- Errors: `400` empty/invalid input, `413` oversized source code (`> 100 KB` default), `422` missing required fields, `429` Gemini rate limit/quota, `502` malformed AI response/network failure, `503` missing API key or unavailable model, `504` timeout.
+- **Supported languages:** Python, JavaScript, TypeScript, Java, C, C++, HTML, CSS, SQL, plus general review support for other languages. Explicit `language` takes priority; otherwise inferred cautiously from the filename extension.
+- **Severity levels:** `critical`, `high`, `medium`, `low` (potential impact of the issue).
+- **Confidence levels:** `high` (direct evidence), `medium` (reasonable evidence with some uncertainty), `low` (limited evidence). Confidence is independent of severity.
+- **Evidence:** Short verbatim excerpt from the submitted source code. Findings with missing or fabricated evidence are discarded automatically.
+- **Categories:** `bug`, `security`, `performance`, `code_quality`.
+- **`overall_status`:** `needs_attention` when one or more accepted findings exist, or `passed` when `findings` is empty.
+- **Errors:** `400` empty/invalid input, `413` oversized source code (`> 100 KB` default), `422` missing required fields, `429` Gemini rate limit/quota, `502` malformed AI response/network failure, `503` missing API key or unavailable model, `504` timeout.
 
 ---
 
@@ -282,3 +289,4 @@ Invoke-RestMethod -Method Post `
 - **Public repositories only:** Private repositories and GitHub OAuth are not implemented in Phase 2.
 - **File preview limits:** Files larger than 256 KB (configurable via `GITHUB_MAX_FILE_BYTES`) or containing binary/non-UTF-8 bytes cannot be previewed.
 - **Very large repositories:** GitHub may truncate recursive trees; the UI displays a warning when `truncated` or `limit_reached` is true.
+- **AI analysis accuracy:** AI-powered static review highlights *potential* issues and does **not** guarantee vulnerability detection or eliminate false positives or false negatives. Prompt-injection defenses reduce risk but cannot guarantee complete immunity against every adversarial prompt.
