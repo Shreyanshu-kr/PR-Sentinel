@@ -20,6 +20,7 @@ from app.services.gemini_provider import GeminiReviewProvider
 from app.services.review_service import (
     SYSTEM_INSTRUCTION,
     build_review_prompt,
+    resolve_language,
     review_file,
 )
 
@@ -281,6 +282,209 @@ class TestReviewService(unittest.TestCase):
             provider=provider,
         )
         self.assertEqual(result.overall_status, "passed")
+
+
+class TestAdvancedReviewPhase32(unittest.TestCase):
+    def test_language_resolution_explicit_inferred_and_ambiguous(self) -> None:
+        self.assertEqual(resolve_language("app.py", "Python"), ("python", "request"))
+        self.assertEqual(resolve_language("index.js", None), ("javascript", "inferred"))
+        self.assertEqual(resolve_language("App.tsx", None), ("typescript", "inferred"))
+        self.assertEqual(resolve_language("Main.java", None), ("java", "inferred"))
+        self.assertEqual(resolve_language("buf.c", None), ("c", "inferred"))
+        self.assertEqual(resolve_language("engine.cpp", None), ("cpp", "inferred"))
+        self.assertEqual(resolve_language("index.html", None), ("html", "inferred"))
+        self.assertEqual(resolve_language("styles.css", None), ("css", "inferred"))
+        self.assertEqual(resolve_language("query.sql", None), ("sql", "inferred"))
+        self.assertEqual(
+            resolve_language("utils.h", None),
+            ("c/c++ header (ambiguous)", "ambiguous"),
+        )
+        self.assertEqual(resolve_language("README", None), ("unknown", "ambiguous"))
+
+    def test_prompt_includes_language_specific_guidance(self) -> None:
+        js_prompt = build_review_prompt(
+            file_path="app.js",
+            source_code="el.innerHTML = userInput\n",
+            language=None,
+            total_lines=1,
+        )
+        self.assertIn("Language: javascript (source: inferred)", js_prompt)
+        self.assertIn("XSS sinks", js_prompt)
+
+    def test_python_logical_bug_finding_structure(self) -> None:
+        code = "def avg(items):\n    return sum(items) / len(items)\n"
+        payload = json.dumps(
+            {
+                "summary": "Potential division by zero on empty input.",
+                "overall_status": "needs_attention",
+                "findings": [
+                    {
+                        "title": "Potential division by zero",
+                        "description": "If items is empty, len(items) is 0 and raises ZeroDivisionError.",
+                        "severity": "HIGH",
+                        "confidence": "HIGH",
+                        "category": "bug",
+                        "file_path": "stats.py",
+                        "line_number": 2,
+                        "evidence": "return sum(items) / len(items)",
+                        "suggestion": "Guard against an empty sequence before dividing.",
+                    }
+                ],
+            }
+        )
+        result = review_file(
+            FileReviewRequest(source_code=code, file_path="stats.py"),
+            provider=_StubProvider(payload),
+        )
+        self.assertEqual(result.overall_status, "needs_attention")
+        self.assertEqual(result.findings[0].severity, "high")
+        self.assertEqual(result.findings[0].confidence, "high")
+        self.assertEqual(result.findings[0].category, "bug")
+        self.assertEqual(result.findings[0].evidence, "return sum(items) / len(items)")
+
+    def test_typescript_performance_finding(self) -> None:
+        code = "export function hasDupes(arr: number[]) {\n  return arr.some((x, i) => arr.indexOf(x) !== i)\n}\n"
+        payload = json.dumps(
+            {
+                "summary": "Quadratic duplicate detection.",
+                "overall_status": "needs_attention",
+                "findings": [
+                    {
+                        "title": "Potential O(n^2) loop",
+                        "description": "Calling indexOf inside some scans the array repeatedly.",
+                        "severity": "medium",
+                        "confidence": "high",
+                        "category": "performance",
+                        "file_path": "dupes.ts",
+                        "line_number": 2,
+                        "evidence": "arr.some((x, i) => arr.indexOf(x) !== i)",
+                        "suggestion": "Use a Set to detect duplicates in O(n) time.",
+                    }
+                ],
+            }
+        )
+        result = review_file(
+            FileReviewRequest(source_code=code, file_path="dupes.ts"),
+            provider=_StubProvider(payload),
+        )
+        self.assertEqual(result.findings[0].category, "performance")
+        self.assertEqual(result.findings[0].severity, "medium")
+
+    def test_fabricated_and_missing_evidence_discarded_and_status_normalized(self) -> None:
+        code = "def greet(name):\n    return f'Hello {name}'\n"
+        payload = json.dumps(
+            {
+                "summary": "Model hallucinated findings.",
+                "overall_status": "needs_attention",
+                "findings": [
+                    {
+                        "title": "Fake SQL injection",
+                        "description": "Claimed SQL query not in code.",
+                        "severity": "critical",
+                        "confidence": "high",
+                        "category": "security",
+                        "file_path": "greet.py",
+                        "line_number": 1,
+                        "evidence": "cursor.execute('SELECT * FROM users')",
+                        "suggestion": "Use parameterized queries.",
+                    },
+                    {
+                        "title": "Missing evidence finding",
+                        "description": "No excerpt provided.",
+                        "severity": "medium",
+                        "confidence": "low",
+                        "category": "code_quality",
+                        "file_path": "greet.py",
+                        "line_number": 1,
+                        "suggestion": "Add docstring.",
+                    },
+                ],
+            }
+        )
+        result = review_file(
+            FileReviewRequest(source_code=code, file_path="greet.py"),
+            provider=_StubProvider(payload),
+        )
+        self.assertEqual(result.findings, [])
+        self.assertEqual(result.overall_status, "passed")
+
+    def test_invalid_confidence_value_rejected(self) -> None:
+        code = "x = 1\n"
+        payload = json.dumps(
+            {
+                "summary": "Invalid confidence.",
+                "overall_status": "needs_attention",
+                "findings": [
+                    {
+                        "title": "Issue",
+                        "description": "Bad confidence enum.",
+                        "severity": "low",
+                        "confidence": "certain",
+                        "category": "code_quality",
+                        "file_path": "a.py",
+                        "line_number": 1,
+                        "evidence": "x = 1",
+                        "suggestion": "Use a better name.",
+                    }
+                ],
+            }
+        )
+        with self.assertRaises(AIProviderResponseError):
+            review_file(
+                FileReviewRequest(source_code=code, file_path="a.py"),
+                provider=_StubProvider(payload),
+            )
+
+    def test_duplicate_findings_deduplicated_keeps_highest_severity(self) -> None:
+        code = "import os\nos.system(cmd)\nprint('done')\n"
+        payload = json.dumps(
+            {
+                "summary": "Found duplicate and distinct issues.",
+                "overall_status": "needs_attention",
+                "findings": [
+                    {
+                        "title": "Potential command injection",
+                        "description": "First report.",
+                        "severity": "medium",
+                        "confidence": "medium",
+                        "category": "security",
+                        "file_path": "run.py",
+                        "line_number": 2,
+                        "evidence": "os.system(cmd)",
+                        "suggestion": "Use subprocess.run with a list of arguments.",
+                    },
+                    {
+                        "title": "  potential   command injection ",
+                        "description": "Duplicate report with higher severity.",
+                        "severity": "high",
+                        "confidence": "high",
+                        "category": "security",
+                        "file_path": "run.py",
+                        "line_number": 2,
+                        "evidence": "os.system(cmd)",
+                        "suggestion": "Avoid shell execution with untrusted input.",
+                    },
+                    {
+                        "title": "Debug print statement",
+                        "description": "Genuinely different finding.",
+                        "severity": "low",
+                        "confidence": "high",
+                        "category": "code_quality",
+                        "file_path": "run.py",
+                        "line_number": 3,
+                        "evidence": "print('done')",
+                        "suggestion": "Use the logging module instead.",
+                    },
+                ],
+            }
+        )
+        result = review_file(
+            FileReviewRequest(source_code=code, file_path="run.py"),
+            provider=_StubProvider(payload),
+        )
+        self.assertEqual(len(result.findings), 2)
+        self.assertEqual(result.findings[0].severity, "high")
+        self.assertEqual(result.findings[1].title, "Debug print statement")
 
 
 class TestReviewRoute(unittest.TestCase):
