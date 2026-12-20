@@ -1,11 +1,13 @@
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import List
 
 from dotenv import load_dotenv
 
-# Load variables from backend/.env if present (never hardcode secrets here)
-load_dotenv()
+# Explicitly load backend/.env regardless of current working directory
+_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(dotenv_path=_ENV_FILE)
 
 
 def _parse_origins(raw: str) -> List[str]:
@@ -15,7 +17,7 @@ def _parse_origins(raw: str) -> List[str]:
 @dataclass(frozen=True)
 class Settings:
     app_name: str = os.getenv("APP_NAME", "PR Sentinel API")
-    app_version: str = os.getenv("APP_VERSION", "0.2.0")
+    app_version: str = os.getenv("APP_VERSION", "0.3.0")
     environment: str = os.getenv("ENVIRONMENT", "development")
     cors_origins: List[str] = field(
         default_factory=lambda: _parse_origins(
@@ -40,6 +42,17 @@ class Settings:
     # Optional: set GITHUB_TOKEN in backend/.env for higher rate limits.
     # Never expose this token to the frontend or log it.
     github_token: str | None = os.getenv("GITHUB_TOKEN") or None
+    # Gemini AI review settings (server-side only; never expose or log API key)
+    gemini_api_key: str | None = os.getenv("GEMINI_API_KEY") or None
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    gemini_api_base_url: str = os.getenv(
+        "GEMINI_API_BASE_URL",
+        "https://generativelanguage.googleapis.com/v1beta",
+    ).rstrip("/")
+    ai_request_timeout: float = float(os.getenv("AI_REQUEST_TIMEOUT", "30.0"))
+    ai_max_source_bytes: int = int(
+        os.getenv("AI_MAX_SOURCE_BYTES", str(100 * 1024))
+    )
 
 
 settings = Settings()

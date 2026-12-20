@@ -2,9 +2,9 @@
 
 **AI-Powered Code Review & Repository Intelligence Platform**
 
-> Current stage: **Phase 2 — GitHub Repository Integration**  
-> Analyze any public GitHub repository, inspect its metadata, browse its directory/file tree, and safely read source files.  
-> AI code review, RAG, GitHub OAuth, and PostgreSQL will be added in later phases.
+> Current stage: **Phase 3.1 — Gemini-Powered AI Code Review Engine (Single-File API)**  
+> Analyze any public GitHub repository, inspect its metadata, browse files, safely read source code, and run single-file AI code reviews via the backend Gemini API.  
+> Full repository AI review, RAG, GitHub OAuth, and PostgreSQL will be added in later phases.
 
 ---
 
@@ -26,6 +26,12 @@
   - Hierarchical collapsible file explorer with search filter & file-type icons
   - Line-numbered, read-only source code viewer with safe React-node syntax highlighting and copy button
 
+### Phase 3.1 (Gemini AI Code Review Engine)
+- Modular `AIReviewProvider` interface (`backend/app/services/ai_provider.py`) so additional AI providers can be added later without rewriting review logic
+- `GeminiReviewProvider` (`backend/app/services/gemini_provider.py`) calling the Gemini REST API with `x-goog-api-key` header (never in URL query strings) and structured JSON `responseSchema`
+- `review_service.py` with prompt-injection resistance, untrusted-code delimiters, strict Pydantic validation, and line-number bounds normalization
+- Single-file review endpoint: `POST /api/review/file`
+
 ---
 
 ## Project Architecture
@@ -41,20 +47,26 @@ PR-Sentinel/
 │   │   │   └── config.py            # Environment-based settings (no hardcoded secrets)
 │   │   ├── schemas/
 │   │   │   ├── __init__.py
-│   │   │   └── github.py            # Pydantic response models
+│   │   │   ├── github.py            # GitHub Pydantic response models
+│   │   │   └── review.py            # AI review request/response models
 │   │   ├── services/
 │   │   │   ├── __init__.py
-│   │   │   └── github_service.py    # URL/path validation + GitHub REST API client
+│   │   │   ├── github_service.py    # URL/path validation + GitHub REST API client
+│   │   │   ├── ai_provider.py       # Abstract AIReviewProvider + exceptions
+│   │   │   ├── gemini_provider.py   # Google Gemini REST API provider
+│   │   │   └── review_service.py    # Prompt building, validation & normalization
 │   │   └── api/
 │   │       ├── __init__.py
 │   │       └── routes/
 │   │           ├── __init__.py
 │   │           ├── health.py        # GET /api/health
-│   │           └── github.py        # /api/github/* endpoints
+│   │           ├── github.py        # /api/github/* endpoints
+│   │           └── review.py        # POST /api/review/file endpoint
 │   ├── tests/
 │   │   ├── __init__.py
 │   │   ├── test_health.py           # Phase 1 health-check tests
-│   │   └── test_github.py           # Phase 2 mocked GitHub integration tests
+│   │   ├── test_github.py           # Phase 2 mocked GitHub integration tests
+│   │   └── test_review.py           # Phase 3.1 mocked AI review tests
 │   ├── .env.example
 │   └── requirements.txt
 ├── frontend/
@@ -187,6 +199,71 @@ Retrieve a single source file's text content safely.
 - Blocks path traversal (`..`, backslashes, URL-encoded traversal, absolute paths).
 - Enforces file-size limit (`256 KB` default) and checks raw bytes for binary/non-UTF-8 content.
 - Errors: `400` invalid path/directory, `404` missing file, `413` file too large, `429` rate limit, `504` timeout.
+
+### `POST /api/review/file`
+Run an AI code review on a single submitted source file using Gemini.
+
+**Request body:**
+```json
+{
+  "source_code": "def add(a, b):\n    return a + b",
+  "file_path": "example.py",
+  "language": "python"
+}
+```
+
+**Response body:**
+```json
+{
+  "summary": "Short explanation of the review",
+  "overall_status": "needs_attention",
+  "findings": [
+    {
+      "title": "Potential SQL injection vulnerability",
+      "description": "Explanation of the potential issue",
+      "severity": "high",
+      "category": "security",
+      "file_path": "backend/app/example.py",
+      "line_number": 25,
+      "suggestion": "Use parameterized queries instead."
+    }
+  ]
+}
+```
+
+**PowerShell example:**
+```powershell
+$body = @{
+  source_code = "def add(a, b):`n    return a + b"
+  file_path   = "example.py"
+  language    = "python"
+} | ConvertTo-Json
+
+Invoke-RestMethod -Method Post `
+  -Uri "http://127.0.0.1:8000/api/review/file" `
+  -ContentType "application/json" `
+  -Body $body | ConvertTo-Json -Depth 5
+```
+
+- Supported severities: `critical`, `high`, `medium`, `low`
+- Supported categories: `bug`, `security`, `performance`, `code_quality`
+- `overall_status` is `needs_attention` when one or more findings are returned, or `passed` when `findings` is empty.
+- Errors: `400` empty/invalid input, `413` oversized source code (`> 100 KB` default), `422` missing required fields, `429` Gemini rate limit/quota, `502` malformed AI response/network failure, `503` missing API key or unavailable model, `504` timeout.
+
+---
+
+## Gemini API Configuration (`backend/.env`)
+
+1. Create a Gemini API key in **Google AI Studio** (`https://aistudio.google.com/`).
+2. Copy `backend/.env.example` to `backend/.env` (if not already present).
+3. Configure the variables locally in `backend/.env`:
+   ```env
+   GEMINI_API_KEY=your_gemini_api_key_here
+   GEMINI_MODEL=gemini-2.5-flash
+   AI_REQUEST_TIMEOUT=30.0
+   AI_MAX_SOURCE_BYTES=102400
+   ```
+4. Never commit `backend/.env` or expose `GEMINI_API_KEY` to the frontend.
 
 ---
 
