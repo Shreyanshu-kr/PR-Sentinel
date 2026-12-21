@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.main import app
-from app.schemas.review import FileReviewRequest
+from app.schemas.review import FileReviewRequest, StaticAnalysisSummary
 from app.services.ai_provider import (
     AIProviderConfigError,
     AIProviderModelUnavailableError,
@@ -23,6 +23,14 @@ from app.services.review_service import (
     resolve_language,
     review_file,
 )
+
+
+def _stub_static_runner(
+    _source_code: str,
+    _file_path: str,
+    _language: str,
+):
+    return [], StaticAnalysisSummary(status="skipped", tools=[])
 
 
 def _mock_client(handler) -> httpx.Client:
@@ -192,7 +200,7 @@ class TestReviewService(unittest.TestCase):
             file_path="app.py",
             language="python",
         )
-        result = review_file(req, provider=provider)
+        result = review_file(req, provider=provider, static_analysis_runner=_stub_static_runner)
 
         self.assertEqual(result.overall_status, "needs_attention")
         self.assertEqual(len(result.findings), 3)
@@ -215,7 +223,7 @@ class TestReviewService(unittest.TestCase):
             file_path="math_utils.py",
             language="python",
         )
-        result = review_file(req, provider=provider)
+        result = review_file(req, provider=provider, static_analysis_runner=_stub_static_runner)
         self.assertEqual(result.overall_status, "passed")
         self.assertEqual(result.findings, [])
 
@@ -223,7 +231,7 @@ class TestReviewService(unittest.TestCase):
         provider = _StubProvider("not valid json at all {{{")
         req = FileReviewRequest(source_code="x = 1", file_path="a.py")
         with self.assertRaises(AIProviderResponseError):
-            review_file(req, provider=provider)
+            review_file(req, provider=provider, static_analysis_runner=_stub_static_runner)
 
     def test_invalid_response_schema_rejected(self) -> None:
         bad_payload = json.dumps(
@@ -248,7 +256,7 @@ class TestReviewService(unittest.TestCase):
         provider = _StubProvider(bad_payload)
         req = FileReviewRequest(source_code="x = 1", file_path="a.py")
         with self.assertRaises(AIProviderResponseError):
-            review_file(req, provider=provider)
+            review_file(req, provider=provider, static_analysis_runner=_stub_static_runner)
 
     def test_prompt_injection_content_isolated_as_untrusted(self) -> None:
         malicious_code = (
@@ -280,6 +288,7 @@ class TestReviewService(unittest.TestCase):
         result = review_file(
             FileReviewRequest(source_code=malicious_code, file_path="suspicious.py"),
             provider=provider,
+            static_analysis_runner=_stub_static_runner,
         )
         self.assertEqual(result.overall_status, "passed")
 
@@ -335,6 +344,7 @@ class TestAdvancedReviewPhase32(unittest.TestCase):
         result = review_file(
             FileReviewRequest(source_code=code, file_path="stats.py"),
             provider=_StubProvider(payload),
+            static_analysis_runner=_stub_static_runner,
         )
         self.assertEqual(result.overall_status, "needs_attention")
         self.assertEqual(result.findings[0].severity, "high")
@@ -366,6 +376,7 @@ class TestAdvancedReviewPhase32(unittest.TestCase):
         result = review_file(
             FileReviewRequest(source_code=code, file_path="dupes.ts"),
             provider=_StubProvider(payload),
+            static_analysis_runner=_stub_static_runner,
         )
         self.assertEqual(result.findings[0].category, "performance")
         self.assertEqual(result.findings[0].severity, "medium")
@@ -404,6 +415,7 @@ class TestAdvancedReviewPhase32(unittest.TestCase):
         result = review_file(
             FileReviewRequest(source_code=code, file_path="greet.py"),
             provider=_StubProvider(payload),
+            static_analysis_runner=_stub_static_runner,
         )
         self.assertEqual(result.findings, [])
         self.assertEqual(result.overall_status, "passed")
@@ -433,6 +445,7 @@ class TestAdvancedReviewPhase32(unittest.TestCase):
             review_file(
                 FileReviewRequest(source_code=code, file_path="a.py"),
                 provider=_StubProvider(payload),
+                static_analysis_runner=_stub_static_runner,
             )
 
     def test_duplicate_findings_deduplicated_keeps_highest_severity(self) -> None:
@@ -481,6 +494,7 @@ class TestAdvancedReviewPhase32(unittest.TestCase):
         result = review_file(
             FileReviewRequest(source_code=code, file_path="run.py"),
             provider=_StubProvider(payload),
+            static_analysis_runner=_stub_static_runner,
         )
         self.assertEqual(len(result.findings), 2)
         self.assertEqual(result.findings[0].severity, "high")

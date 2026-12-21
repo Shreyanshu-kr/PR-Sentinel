@@ -1,6 +1,6 @@
 import json
 from pathlib import PurePosixPath
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from pydantic import ValidationError
 
@@ -9,6 +9,7 @@ from app.schemas.review import (
     FileReviewRequest,
     FileReviewResponse,
     ReviewFinding,
+    StaticAnalysisSummary,
 )
 from app.services.ai_provider import (
     AIProviderResponseError,
@@ -17,6 +18,7 @@ from app.services.ai_provider import (
     ReviewPayloadTooLargeError,
 )
 from app.services.gemini_provider import GeminiReviewProvider
+from app.static_analysis.scanner_service import run_static_analysis
 
 SYSTEM_INSTRUCTION = """You are PR Sentinel, a careful senior software engineer performing an evidence-based static code review.
 
@@ -220,9 +222,9 @@ def _is_evidence_in_source(evidence: str, source_code: str, normalized_source: s
 
 
 def _deduplicate_findings(findings: list[ReviewFinding]) -> list[ReviewFinding]:
-    """Conservatively remove duplicate findings describing the same root issue."""
-    best_by_key: dict[tuple[str, str, Optional[int], str], ReviewFinding] = {}
-    order: list[tuple[str, str, Optional[int], str]] = []
+    """Conservatively remove duplicate findings while preserving per-tool source attribution."""
+    best_by_key: dict[tuple[str, str, str, Optional[int], str], ReviewFinding] = {}
+    order: list[tuple[str, str, str, Optional[int], str]] = []
 
     for finding in findings:
         normalized_title = _normalize_whitespace(finding.title).lower()
@@ -231,7 +233,13 @@ def _deduplicate_findings(findings: list[ReviewFinding]) -> list[ReviewFinding]:
             if finding.line_number is None
             else ""
         )
-        key = (finding.category, normalized_title, finding.line_number, normalized_evidence)
+        key = (
+            finding.source,
+            finding.category,
+            normalized_title,
+            finding.line_number,
+            normalized_evidence,
+        )
 
         existing = best_by_key.get(key)
         if existing is None:
@@ -324,6 +332,7 @@ def _parse_and_normalize_response(
                     "line_number": line_number,
                     "evidence": clean_evidence,
                     "suggestion": entry.get("suggestion"),
+                    "source": "gemini",
                 }
             )
         except ValidationError as exc:
@@ -351,20 +360,58 @@ def _parse_and_normalize_response(
         ) from exc
 
 
+StaticAnalysisRunner = Callable[
+    [str, str, str],
+    tuple[list[ReviewFinding], StaticAnalysisSummary],
+]
+
+
+def _validate_evidence_for_findings(
+    findings: list[ReviewFinding],
+    source_code: str,
+) -> list[ReviewFinding]:
+    normalized_source = _normalize_whitespace(source_code)
+    verified: list[ReviewFinding] = []
+    for finding in findings:
+        if _is_evidence_in_source(finding.evidence, source_code, normalized_source):
+            verified.append(finding)
+    return verified
+
+
 def review_file(
     request: FileReviewRequest,
     provider: Optional[AIReviewProvider] = None,
+    static_analysis_runner: Optional[StaticAnalysisRunner] = None,
 ) -> FileReviewResponse:
-    """Validate input, invoke the configured AI provider, and return structured findings."""
+    """Validate input, run static scanners + AI review, and return unified findings."""
     file_path, source_code, language, total_lines = _validate_request(request)
+    resolved_language, _ = resolve_language(file_path, language)
     prompt = build_review_prompt(file_path, source_code, language, total_lines)
+
+    active_runner = static_analysis_runner or run_static_analysis
+    static_findings, static_summary = active_runner(
+        source_code,
+        file_path,
+        resolved_language,
+    )
 
     active_provider = provider or GeminiReviewProvider()
     raw_response = active_provider.generate_review(SYSTEM_INSTRUCTION, prompt)
 
-    return _parse_and_normalize_response(
+    ai_response = _parse_and_normalize_response(
         raw_text=raw_response,
         submitted_file_path=file_path,
         source_code=source_code,
         total_lines=total_lines,
+    )
+
+    verified_static = _validate_evidence_for_findings(static_findings, source_code)
+    combined = _deduplicate_findings([*verified_static, *ai_response.findings])
+    overall_status = "needs_attention" if combined else "passed"
+
+    return FileReviewResponse(
+        summary=ai_response.summary,
+        overall_status=overall_status,
+        findings=combined,
+        static_analysis=static_summary,
     )
