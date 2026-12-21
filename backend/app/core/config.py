@@ -14,10 +14,22 @@ def _parse_origins(raw: str) -> List[str]:
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 
+def _parse_bool(raw: str) -> bool:
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_positive_float(raw: str, default: float) -> float:
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
 @dataclass(frozen=True)
 class Settings:
     app_name: str = os.getenv("APP_NAME", "PR Sentinel API")
-    app_version: str = os.getenv("APP_VERSION", "0.3.0")
+    app_version: str = os.getenv("APP_VERSION", "0.4.0")
     environment: str = os.getenv("ENVIRONMENT", "development")
     cors_origins: List[str] = field(
         default_factory=lambda: _parse_origins(
@@ -52,6 +64,19 @@ class Settings:
     ai_request_timeout: float = float(os.getenv("AI_REQUEST_TIMEOUT", "30.0"))
     ai_max_source_bytes: int = int(
         os.getenv("AI_MAX_SOURCE_BYTES", str(100 * 1024))
+    )
+    # Static analysis settings (Bandit + Semgrep; Phase 3.3)
+    static_analysis_enabled: bool = _parse_bool(
+        os.getenv("STATIC_ANALYSIS_ENABLED", "true")
+    )
+    bandit_enabled: bool = _parse_bool(os.getenv("BANDIT_ENABLED", "true"))
+    semgrep_enabled: bool = _parse_bool(os.getenv("SEMGREP_ENABLED", "true"))
+    static_analysis_timeout: float = _parse_positive_float(
+        os.getenv("STATIC_ANALYSIS_TIMEOUT", "15.0"),
+        default=15.0,
+    )
+    static_analysis_max_output_bytes: int = int(
+        os.getenv("STATIC_ANALYSIS_MAX_OUTPUT_BYTES", str(512 * 1024))
     )
 
 
