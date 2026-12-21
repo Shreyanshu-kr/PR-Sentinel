@@ -1,0 +1,99 @@
+rules:
+  - id: pr-sentinel-python-command-injection
+    languages: [python]
+    severity: ERROR
+    message: Potential command injection via os.system(). Avoid passing untrusted input to a shell.
+    metadata:
+      category: security
+      confidence: high
+      suggestion: Use subprocess.run() with a list of arguments and shell=False instead of os.system().
+    pattern: os.system(...)
+
+  - id: pr-sentinel-python-subprocess-shell
+    languages: [python]
+    severity: ERROR
+    message: subprocess invoked with shell=True may allow shell command injection if input is untrusted.
+    metadata:
+      category: security
+      confidence: high
+      suggestion: Pass command arguments as a list and keep shell=False.
+    pattern: subprocess.$FUNC(..., shell=True, ...)
+
+  - id: pr-sentinel-python-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: Use of eval() or exec() executes dynamic code and poses a code injection risk.
+    metadata:
+      category: security
+      confidence: high
+      suggestion: Replace eval()/exec() with safe parsing such as ast.literal_eval() or explicit logic.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+
+  - id: pr-sentinel-python-unsafe-deserialization
+    languages: [python]
+    severity: WARNING
+    message: Deserializing untrusted data with pickle or yaml.load() may lead to arbitrary code execution.
+    metadata:
+      category: security
+      confidence: medium
+      suggestion: Use JSON for untrusted data, or yaml.safe_load() for YAML input.
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: yaml.load($DATA)
+
+  - id: pr-sentinel-js-eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Use of eval() or new Function() can execute arbitrary JavaScript and introduce injection risks.
+    metadata:
+      category: security
+      confidence: high
+      suggestion: Replace eval()/new Function() with structured data parsing (e.g. JSON.parse) or safe alternatives.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+
+  - id: pr-sentinel-js-innerhtml
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Assigning directly to innerHTML can introduce cross-site scripting (XSS) if content is untrusted.
+    metadata:
+      category: security
+      confidence: medium
+      suggestion: Use textContent or sanitize HTML with a trusted sanitizer before inserting into the DOM.
+    pattern: $EL.innerHTML = $VALUE
+
+  - id: pr-sentinel-react-dangerous-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Using dangerouslySetInnerHTML may introduce XSS risks if untrusted HTML is rendered.
+    metadata:
+      category: security
+      confidence: medium
+      suggestion: Render content as plain React text nodes or sanitize HTML before using dangerouslySetInnerHTML.
+    pattern: dangerouslySetInnerHTML={...}
+
+  - id: pr-sentinel-java-runtime-exec
+    languages: [java]
+    severity: ERROR
+    message: Runtime.getRuntime().exec() may allow command injection if command strings include untrusted input.
+    metadata:
+      category: security
+      confidence: medium
+      suggestion: Use ProcessBuilder with a fixed command list and strictly validate any user-derived arguments.
+    pattern: Runtime.getRuntime().exec(...)
+
+  - id: pr-sentinel-c-unsafe-string-copy
+    languages: [c, cpp]
+    severity: ERROR
+    message: Unsafe C library function (gets/strcpy) can cause buffer overflows when input length is unchecked.
+    metadata:
+      category: security
+      confidence: high
+      suggestion: Use bounds-checked alternatives such as fgets() or strncpy() / std::string.
+    pattern-either:
+      - pattern: gets(...)
+      - pattern: strcpy(...)
