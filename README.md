@@ -2,9 +2,9 @@
 
 **AI-Powered Code Review & Repository Intelligence Platform**
 
-> Current stage: **Phase 3.2 — Advanced AI Code Analysis & Finding Reliability**  
-> Analyze public GitHub repositories, browse source files, and run language-aware, evidence-backed single-file AI code reviews via the backend Gemini API.  
-> Full repository AI review, RAG, GitHub OAuth, and PostgreSQL will be added in later phases.
+> Current stage: **Phase 3.3 — Static Analysis Integration (Bandit + Semgrep + Gemini)**  
+> Analyze public GitHub repositories, browse source files, and run unified single-file code reviews combining Bandit, local Semgrep rules, and Google Gemini AI.  
+> Full repository scanning, RAG, GitHub OAuth, and PostgreSQL will be added in later phases.
 
 ---
 
@@ -34,6 +34,14 @@
 - Conservative duplicate-finding reduction, severity/confidence case normalization, line-number bounds validation, and prompt-injection resistance
 - Single-file review endpoint: `POST /api/review/file`
 
+### Phase 3.3 (Static Analysis Integration: Bandit + Semgrep)
+- **Bandit** (`bandit==1.9.4`): Python security scanning via `stdin` using the active venv interpreter (`shell=False`, strict timeout, no temporary files needed)
+- **Semgrep** (`semgrep==1.190.0`): Multi-language pattern scanning using **version-controlled local rules** (`backend/app/static_analysis/rules/semgrep.yml`) with metrics/telemetry disabled (`--metrics=off`)
+- Safe controlled subprocess environment that strips `GEMINI_API_KEY` and `GITHUB_TOKEN`
+- Temporary files for Semgrep live in an isolated temp directory using only an allowlisted language extension and are deleted immediately after scanning
+- Every finding carries a `source` field (`gemini`, `bandit`, or `semgrep`) and a `static_analysis` tool-status summary (`completed`, `partial`, `skipped`, `unavailable`, `failed`, `timed_out`)
+- If a static scanner is unavailable or times out, Gemini review findings are still returned cleanly
+
 ---
 
 ## Project Architecture
@@ -56,7 +64,15 @@ PR-Sentinel/
 │   │   │   ├── github_service.py    # URL/path validation + GitHub REST API client
 │   │   │   ├── ai_provider.py       # Abstract AIReviewProvider + exceptions
 │   │   │   ├── gemini_provider.py   # Google Gemini REST API provider
-│   │   │   └── review_service.py    # Prompt building, validation & normalization
+│   │   │   └── review_service.py    # Prompt building, validation & unified findings
+│   │   ├── static_analysis/
+│   │   │   ├── __init__.py
+│   │   │   ├── base.py              # Scanner interface, safe env, evidence extractor
+│   │   │   ├── bandit_scanner.py    # Python-only Bandit scanner (stdin)
+│   │   │   ├── semgrep_scanner.py   # Local Semgrep scanner (isolated temp dir)
+│   │   │   ├── scanner_service.py   # Runs enabled scanners & summarizes status
+│   │   │   └── rules/
+│   │   │       └── semgrep.yml      # Validated local rules (no --config auto)
 │   │   └── api/
 │   │       ├── __init__.py
 │   │       └── routes/
@@ -68,7 +84,8 @@ PR-Sentinel/
 │   │   ├── __init__.py
 │   │   ├── test_health.py           # Phase 1 health-check tests
 │   │   ├── test_github.py           # Phase 2 mocked GitHub integration tests
-│   │   └── test_review.py           # Phase 3.1 mocked AI review tests
+│   │   ├── test_review.py           # Phase 3.1/3.2 mocked AI review tests
+│   │   └── test_static_analysis.py  # Phase 3.3 mocked scanner integration tests
 │   ├── .env.example
 │   └── requirements.txt
 ├── frontend/
@@ -229,9 +246,27 @@ Run an AI code review on a single submitted source file using Gemini.
       "file_path": "backend/app/example.py",
       "line_number": 25,
       "evidence": "cursor.execute('SELECT * FROM users WHERE name = ' + name)",
-      "suggestion": "Use parameterized queries instead."
+      "suggestion": "Use parameterized queries instead.",
+      "source": "gemini"
     }
-  ]
+  ],
+  "static_analysis": {
+    "status": "completed",
+    "tools": [
+      {
+        "name": "bandit",
+        "status": "completed",
+        "findings_count": 0,
+        "message": null
+      },
+      {
+        "name": "semgrep",
+        "status": "completed",
+        "findings_count": 0,
+        "message": null
+      }
+    ]
+  }
 }
 ```
 
@@ -290,3 +325,4 @@ Invoke-RestMethod -Method Post `
 - **File preview limits:** Files larger than 256 KB (configurable via `GITHUB_MAX_FILE_BYTES`) or containing binary/non-UTF-8 bytes cannot be previewed.
 - **Very large repositories:** GitHub may truncate recursive trees; the UI displays a warning when `truncated` or `limit_reached` is true.
 - **AI analysis accuracy:** AI-powered static review highlights *potential* issues and does **not** guarantee vulnerability detection or eliminate false positives or false negatives. Prompt-injection defenses reduce risk but cannot guarantee complete immunity against every adversarial prompt.
+- **Static analysis limitations:** Bandit targets Python security checks only; bundled Semgrep rules cover a focused initial set of patterns (Python, JavaScript, TypeScript, Java, C, C++). A clean scan does **not** prove the submitted code is secure.

@@ -35,6 +35,9 @@ jobs:
       - name: Run backend unit tests
         run: python -m unittest discover -s tests -v
 
+      - name: Validate bundled Semgrep rules
+        run: semgrep scan --validate --config app/static_analysis/rules/semgrep.yml --metrics=off
+
   frontend:
     name: Frontend Checks & Build
     runs-on: ubuntu-latest
