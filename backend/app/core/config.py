@@ -29,7 +29,7 @@ def _parse_positive_float(raw: str, default: float) -> float:
 @dataclass(frozen=True)
 class Settings:
     app_name: str = os.getenv("APP_NAME", "PR Sentinel API")
-    app_version: str = os.getenv("APP_VERSION", "0.4.0")
+    app_version: str = os.getenv("APP_VERSION", "0.5.0")
     environment: str = os.getenv("ENVIRONMENT", "development")
     cors_origins: List[str] = field(
         default_factory=lambda: _parse_origins(
@@ -77,6 +77,17 @@ class Settings:
     )
     static_analysis_max_output_bytes: int = int(
         os.getenv("STATIC_ANALYSIS_MAX_OUTPUT_BYTES", str(512 * 1024))
+    )
+    # Full repository review limits (Phase 3.5)
+    repo_review_max_files: int = max(1, int(os.getenv("REPO_REVIEW_MAX_FILES", "10")))
+    repo_review_max_file_bytes: int = max(
+        1024, int(os.getenv("REPO_REVIEW_MAX_FILE_BYTES", str(64 * 1024)))
+    )
+    repo_review_max_total_bytes: int = max(
+        1024, int(os.getenv("REPO_REVIEW_MAX_TOTAL_BYTES", str(256 * 1024)))
+    )
+    repo_review_max_concurrency: int = max(
+        1, min(5, int(os.getenv("REPO_REVIEW_MAX_CONCURRENCY", "3")))
     )
 
 
