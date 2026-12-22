@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AlertCircle,
   Check,
@@ -6,6 +6,7 @@ import {
   FileCode2,
   FileWarning,
   Loader2,
+  ShieldAlert,
 } from 'lucide-react'
 import type { FileContentResponse } from '../../types/github'
 
@@ -14,6 +15,9 @@ interface CodeViewerProps {
   loading: boolean
   error: string | null
   selectedPath: string | null
+  onReviewFile?: () => void
+  reviewLoading?: boolean
+  highlightedLine?: number | null
 }
 
 const KEYWORDS = new Set([
@@ -141,8 +145,22 @@ export default function CodeViewer({
   loading,
   error,
   selectedPath,
+  onReviewFile,
+  reviewLoading = false,
+  highlightedLine = null,
 }: CodeViewerProps) {
   const [copied, setCopied] = useState(false)
+  const lineRefs = useRef<Map<number, HTMLDivElement>>(new Map())
+
+  const isReadableFile = Boolean(file && !loading && !error && !file.is_binary && file.content !== null)
+
+  useEffect(() => {
+    if (!highlightedLine || !isReadableFile) return
+    const target = lineRefs.current.get(highlightedLine)
+    if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }, [highlightedLine, isReadableFile, file?.path])
 
   const handleCopy = async () => {
     if (!file?.content) return
@@ -181,23 +199,46 @@ export default function CodeViewer({
               {formatBytes(file.size)}
             </span>
             {file.content !== null && !file.is_binary && (
-              <button
-                type="button"
-                onClick={() => void handleCopy()}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-300 transition hover:bg-slate-800 hover:text-white cursor-pointer"
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    Copy
-                  </>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy()}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-300 transition hover:bg-slate-800 hover:text-white cursor-pointer"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy
+                    </>
+                  )}
+                </button>
+                {onReviewFile && (
+                  <button
+                    type="button"
+                    onClick={onReviewFile}
+                    disabled={!isReadableFile || reviewLoading}
+                    aria-label="Review This File"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+                  >
+                    {reviewLoading ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Reviewing...
+                      </>
+                    ) : (
+                      <>
+                        <ShieldAlert className="h-3.5 w-3.5" />
+                        Review This File
+                      </>
+                    )}
+                  </button>
                 )}
-              </button>
+              </>
             )}
           </div>
         )}
@@ -240,16 +281,39 @@ export default function CodeViewer({
         ) : (
           <pre className="p-4 font-mono text-xs leading-6 text-slate-200">
             <code>
-              {file.content.split('\n').map((line, index) => (
-                <div key={index} className="flex hover:bg-slate-900/80">
-                  <span className="mr-4 w-10 shrink-0 select-none text-right text-slate-600">
-                    {index + 1}
-                  </span>
-                  <span className="whitespace-pre">
-                    {highlightLine(line, file.language)}
-                  </span>
-                </div>
-              ))}
+              {file.content.split('\n').map((line, index) => {
+                const lineNum = index + 1
+                const isHighlighted = highlightedLine === lineNum
+                return (
+                  <div
+                    key={index}
+                    ref={(el) => {
+                      if (el) {
+                        lineRefs.current.set(lineNum, el)
+                      } else {
+                        lineRefs.current.delete(lineNum)
+                      }
+                    }}
+                    data-line-number={lineNum}
+                    className={`flex transition-colors ${
+                      isHighlighted
+                        ? 'bg-amber-500/15 ring-1 ring-inset ring-amber-500/30'
+                        : 'hover:bg-slate-900/80'
+                    }`}
+                  >
+                    <span
+                      className={`mr-4 w-10 shrink-0 select-none text-right ${
+                        isHighlighted ? 'text-amber-300 font-semibold' : 'text-slate-600'
+                      }`}
+                    >
+                      {lineNum}
+                    </span>
+                    <span className="whitespace-pre">
+                      {highlightLine(line, file.language)}
+                    </span>
+                  </div>
+                )
+              })}
             </code>
           </pre>
         )}
