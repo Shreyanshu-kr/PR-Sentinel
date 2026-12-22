@@ -2,8 +2,8 @@
 
 **AI-Powered Code Review & Repository Intelligence Platform**
 
-> Current stage: **Phase 3.3 — Static Analysis Integration (Bandit + Semgrep + Gemini)**  
-> Analyze public GitHub repositories, browse source files, and run unified single-file code reviews combining Bandit, local Semgrep rules, and Google Gemini AI.  
+> Current stage: **Phase 3.4 — Professional AI Code Review Dashboard**  
+> Analyze public GitHub repositories, inspect source files, click **Review This File**, and explore unified Bandit + Semgrep + Gemini findings with filtering and line highlighting.  
 > Full repository scanning, RAG, GitHub OAuth, and PostgreSQL will be added in later phases.
 
 ---
@@ -41,6 +41,15 @@
 - Temporary files for Semgrep live in an isolated temp directory using only an allowlisted language extension and are deleted immediately after scanning
 - Every finding carries a `source` field (`gemini`, `bandit`, or `semgrep`) and a `static_analysis` tool-status summary (`completed`, `partial`, `skipped`, `unavailable`, `failed`, `timed_out`)
 - If a static scanner is unavailable or times out, Gemini review findings are still returned cleanly
+- Bounded file-backed subprocess output capture (`run_bounded_subprocess`) and conservative Semgrep category fallback (`code_quality` + `low` confidence for unknown rules)
+
+### Phase 3.4 (AI Code Review Dashboard)
+- Explicit **Review This File** action inside the Source Code Viewer (never triggered automatically on load or file selection)
+- Modular review dashboard (`frontend/src/components/review/`): `ReviewSummary`, `ScannerStatus`, `ReviewFilters`, `FindingsList`, `FindingCard`, and `FindingDetail`
+- Functional filtering by **Severity**, **Category**, **Source** (`gemini`, `bandit`, `semgrep`), and **Confidence** with match counts and Reset button
+- Clickable line references that scroll to and highlight the relevant line in the Source Code Viewer
+- Configurable Vite backend proxy via `VITE_API_PROXY_TARGET` (defaults to `http://127.0.0.1:8000`)
+- Safe plain-text/code evidence rendering (never `dangerouslySetInnerHTML`) and stale-request cancellation when switching files
 
 ---
 
@@ -101,16 +110,28 @@ PR-Sentinel/
 │       ├── index.css
 │       ├── vite-env.d.ts
 │       ├── types/
-│       │   └── github.ts            # TypeScript API types
+│       │   ├── github.ts            # GitHub TypeScript API types
+│       │   └── review.ts            # AI review & static-analysis types
 │       ├── services/
-│       │   └── githubApi.ts         # Centralized HTTP API client
+│       │   ├── githubApi.ts         # GitHub HTTP API client
+│       │   └── reviewApi.ts         # Single-file review HTTP API client
 │       ├── components/
-│       │   └── github/
-│       │       ├── RepositoryInput.tsx
-│       │       ├── RepositoryOverview.tsx
-│       │       ├── RepositoryExplorer.tsx
-│       │       └── CodeViewer.tsx
-│       └── App.tsx                  # Dashboard layout & state management
+│       │   ├── github/
+│       │   │   ├── RepositoryInput.tsx
+│       │   │   ├── RepositoryOverview.tsx
+│       │   │   ├── RepositoryExplorer.tsx
+│       │   │   └── CodeViewer.tsx
+│       │   └── review/
+│       │       ├── ReviewDashboard.tsx
+│       │       ├── ReviewSummary.tsx
+│       │       ├── ReviewFilters.tsx
+│       │       ├── ScannerStatus.tsx
+│       │       ├── FindingsList.tsx
+│       │       ├── FindingCard.tsx
+│       │       └── FindingDetail.tsx
+│       ├── App.tsx                  # Dashboard layout & state management
+│       ├── App.test.tsx             # Repository explorer & race-condition tests
+│       └── ReviewDashboard.test.tsx # Review dashboard & filter tests
 ├── .gitignore
 └── README.md
 ```
@@ -168,6 +189,8 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 cd frontend
 npm run dev
 ```
+
+*(Optional: if your backend runs on a port other than `8000`, e.g. `8013`, create `frontend\.env.local` with `VITE_API_PROXY_TARGET=http://127.0.0.1:8013` and restart Vite. Never place `GEMINI_API_KEY` or secrets in frontend env files.)*
 
 Open:
 - Frontend Dashboard: `http://localhost:5173`
@@ -326,3 +349,4 @@ Invoke-RestMethod -Method Post `
 - **Very large repositories:** GitHub may truncate recursive trees; the UI displays a warning when `truncated` or `limit_reached` is true.
 - **AI analysis accuracy:** AI-powered static review highlights *potential* issues and does **not** guarantee vulnerability detection or eliminate false positives or false negatives. Prompt-injection defenses reduce risk but cannot guarantee complete immunity against every adversarial prompt.
 - **Static analysis limitations:** Bandit targets Python security checks only; bundled Semgrep rules cover a focused initial set of patterns (Python, JavaScript, TypeScript, Java, C, C++). A clean scan does **not** prove the submitted code is secure.
+- **Single-file dashboard scope:** Phase 3.4 reviews one selected file at a time; full repository scanning and pull request automation are not yet implemented.
