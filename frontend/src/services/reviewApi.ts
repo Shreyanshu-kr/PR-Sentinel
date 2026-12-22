@@ -3,13 +3,101 @@ import type { ReviewRequest, ReviewResponse } from '../types/review'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
-function isValidReviewResponse(value: unknown): value is ReviewResponse {
-  if (!value || typeof value !== 'object') return false
-  const obj = value as Record<string, unknown>
+const VALID_SEVERITIES = new Set(['critical', 'high', 'medium', 'low'])
+const VALID_CONFIDENCES = new Set(['high', 'medium', 'low'])
+const VALID_CATEGORIES = new Set(['bug', 'security', 'performance', 'code_quality'])
+const VALID_SOURCES = new Set(['gemini', 'bandit', 'semgrep'])
+const VALID_OVERALL_STATUSES = new Set(['passed', 'needs_attention'])
+const VALID_TOOL_NAMES = new Set(['bandit', 'semgrep'])
+const VALID_SCANNER_STATUSES = new Set([
+  'completed',
+  'skipped',
+  'unavailable',
+  'failed',
+  'timed_out',
+])
+const VALID_STATIC_STATUSES = new Set([
+  'completed',
+  'partial',
+  'skipped',
+  'unavailable',
+  'failed',
+])
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0
+}
+
+function isValidFinding(value: unknown): boolean {
+  if (!isRecord(value)) return false
+
+  const lineNumber = value.line_number
+  const validLineNumber =
+    lineNumber === null ||
+    lineNumber === undefined ||
+    (typeof lineNumber === 'number' && Number.isInteger(lineNumber) && lineNumber >= 1)
+
   return (
-    typeof obj.summary === 'string' &&
-    (obj.overall_status === 'passed' || obj.overall_status === 'needs_attention') &&
-    Array.isArray(obj.findings)
+    isNonEmptyString(value.title) &&
+    isNonEmptyString(value.description) &&
+    typeof value.severity === 'string' &&
+    VALID_SEVERITIES.has(value.severity) &&
+    typeof value.confidence === 'string' &&
+    VALID_CONFIDENCES.has(value.confidence) &&
+    typeof value.category === 'string' &&
+    VALID_CATEGORIES.has(value.category) &&
+    isNonEmptyString(value.file_path) &&
+    validLineNumber &&
+    isNonEmptyString(value.evidence) &&
+    isNonEmptyString(value.suggestion) &&
+    typeof value.source === 'string' &&
+    VALID_SOURCES.has(value.source)
+  )
+}
+
+function isValidScannerToolResult(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  const validMessage =
+    value.message === null ||
+    value.message === undefined ||
+    typeof value.message === 'string'
+
+  return (
+    typeof value.name === 'string' &&
+    VALID_TOOL_NAMES.has(value.name) &&
+    typeof value.status === 'string' &&
+    VALID_SCANNER_STATUSES.has(value.status) &&
+    typeof value.findings_count === 'number' &&
+    Number.isInteger(value.findings_count) &&
+    value.findings_count >= 0 &&
+    validMessage
+  )
+}
+
+function isValidStaticAnalysis(value: unknown): boolean {
+  if (value === null || value === undefined) return true
+  if (!isRecord(value)) return false
+  return (
+    typeof value.status === 'string' &&
+    VALID_STATIC_STATUSES.has(value.status) &&
+    Array.isArray(value.tools) &&
+    value.tools.every(isValidScannerToolResult)
+  )
+}
+
+export function isValidReviewResponse(value: unknown): value is ReviewResponse {
+  if (!isRecord(value)) return false
+  return (
+    isNonEmptyString(value.summary) &&
+    typeof value.overall_status === 'string' &&
+    VALID_OVERALL_STATUSES.has(value.overall_status) &&
+    Array.isArray(value.findings) &&
+    value.findings.every(isValidFinding) &&
+    isValidStaticAnalysis(value.static_analysis)
   )
 }
 

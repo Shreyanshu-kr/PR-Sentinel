@@ -78,6 +78,65 @@ class TestSafeSubprocessEnv(unittest.TestCase):
         )
         self.assertTrue(result.output_limit_exceeded)
         self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "")
+
+    def test_run_bounded_subprocess_terminates_excessive_stderr(self) -> None:
+        cmd = [sys.executable, "-c", "import sys; sys.stderr.write('E' * 50000)"]
+        result = run_bounded_subprocess(
+            cmd,
+            timeout=5.0,
+            max_output_bytes=1024,
+            env=build_safe_subprocess_env(),
+        )
+        self.assertTrue(result.output_limit_exceeded)
+        self.assertEqual(result.stderr, "")
+
+    def test_run_bounded_subprocess_enforces_combined_output_limit(self) -> None:
+        cmd = [
+            sys.executable,
+            "-c",
+            "import sys; sys.stdout.write('A' * 700); sys.stderr.write('B' * 700)",
+        ]
+        result = run_bounded_subprocess(
+            cmd,
+            timeout=5.0,
+            max_output_bytes=1024,
+            env=build_safe_subprocess_env(),
+        )
+        self.assertTrue(result.output_limit_exceeded)
+
+    def test_run_bounded_subprocess_normal_execution_and_temp_cleanup(self) -> None:
+        import tempfile
+
+        before = set(Path(tempfile.gettempdir()).glob("pr_sentinel_io_*"))
+        cmd = [
+            sys.executable,
+            "-c",
+            "import sys; sys.stdout.write('ok'); sys.stderr.write('warn')",
+        ]
+        result = run_bounded_subprocess(
+            cmd,
+            timeout=5.0,
+            max_output_bytes=1024,
+            env=build_safe_subprocess_env(),
+        )
+        after = set(Path(tempfile.gettempdir()).glob("pr_sentinel_io_*"))
+
+        self.assertFalse(result.output_limit_exceeded)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "ok")
+        self.assertEqual(result.stderr, "warn")
+        self.assertEqual(after - before, set())
+
+    def test_run_bounded_subprocess_timeout(self) -> None:
+        cmd = [sys.executable, "-c", "import time; time.sleep(5)"]
+        with self.assertRaises(subprocess.TimeoutExpired):
+            run_bounded_subprocess(
+                cmd,
+                timeout=0.3,
+                max_output_bytes=1024,
+                env=build_safe_subprocess_env(),
+            )
 
 
 class TestBanditScanner(unittest.TestCase):
