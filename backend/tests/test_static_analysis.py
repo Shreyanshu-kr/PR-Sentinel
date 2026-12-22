@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -9,17 +10,28 @@ from app.schemas.review import FileReviewRequest, ReviewFinding
 from app.services.ai_provider import AIReviewProvider
 from app.services.review_service import review_file
 from app.static_analysis.bandit_scanner import BanditScanner
-from app.static_analysis.base import ScanResult, StaticScanner, build_safe_subprocess_env
+from app.static_analysis.base import (
+    BoundedCommandResult,
+    ScanResult,
+    StaticScanner,
+    build_safe_subprocess_env,
+    run_bounded_subprocess,
+)
 from app.static_analysis.scanner_service import run_static_analysis
 from app.static_analysis.semgrep_scanner import SemgrepScanner
 
 
-def _completed(returncode: int = 0, stdout: str = "", stderr: str = ""):
-    return subprocess.CompletedProcess(
-        args=["mock"],
+def _completed(
+    returncode: int = 0,
+    stdout: str = "",
+    stderr: str = "",
+    output_limit_exceeded: bool = False,
+) -> BoundedCommandResult:
+    return BoundedCommandResult(
         returncode=returncode,
         stdout=stdout,
         stderr=stderr,
+        output_limit_exceeded=output_limit_exceeded,
     )
 
 
@@ -56,6 +68,17 @@ class TestSafeSubprocessEnv(unittest.TestCase):
         self.assertNotIn("GITHUB_TOKEN", safe_env)
         self.assertEqual(safe_env.get("SEMGREP_SEND_METRICS"), "off")
 
+    def test_run_bounded_subprocess_terminates_excessive_output(self) -> None:
+        cmd = [sys.executable, "-c", "print('A' * 50000)"]
+        result = run_bounded_subprocess(
+            cmd,
+            timeout=5.0,
+            max_output_bytes=1024,
+            env=build_safe_subprocess_env(),
+        )
+        self.assertTrue(result.output_limit_exceeded)
+        self.assertEqual(result.stdout, "")
+
 
 class TestBanditScanner(unittest.TestCase):
     def test_skips_non_python_language(self) -> None:
@@ -63,7 +86,7 @@ class TestBanditScanner(unittest.TestCase):
         self.assertEqual(result.status, "skipped")
         self.assertEqual(result.findings, [])
 
-    @patch("app.static_analysis.bandit_scanner.subprocess.run")
+    @patch("app.static_analysis.bandit_scanner.run_bounded_subprocess")
     def test_valid_python_scan_and_mapping(self, mock_run) -> None:
         bandit_json = json.dumps(
             {
@@ -95,42 +118,48 @@ class TestBanditScanner(unittest.TestCase):
         self.assertEqual(finding.confidence, "high")
         self.assertEqual(finding.line_number, 2)
         self.assertEqual(finding.evidence, "os.system(user_cmd)")
-        # Verify shell=False is enforced
         _, kwargs = mock_run.call_args
-        self.assertFalse(kwargs.get("shell"))
+        self.assertEqual(kwargs.get("input_text"), code)
 
-    @patch("app.static_analysis.bandit_scanner.subprocess.run")
+    @patch("app.static_analysis.bandit_scanner.run_bounded_subprocess")
+    def test_output_limit_exceeded(self, mock_run) -> None:
+        mock_run.return_value = _completed(returncode=1, output_limit_exceeded=True)
+        result = BanditScanner().scan("x = 1\n", "a.py", "python")
+        self.assertEqual(result.status, "failed")
+        self.assertIn("size limit", result.message or "")
+
+    @patch("app.static_analysis.bandit_scanner.run_bounded_subprocess")
     def test_empty_findings(self, mock_run) -> None:
         mock_run.return_value = _completed(returncode=0, stdout=json.dumps({"results": []}))
         result = BanditScanner().scan("x = 1\n", "ok.py", "python")
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.findings, [])
 
-    @patch("app.static_analysis.bandit_scanner.subprocess.run")
+    @patch("app.static_analysis.bandit_scanner.run_bounded_subprocess")
     def test_invalid_json(self, mock_run) -> None:
         mock_run.return_value = _completed(returncode=1, stdout="{not-json")
         result = BanditScanner().scan("x = 1\n", "a.py", "python")
         self.assertEqual(result.status, "failed")
 
-    @patch("app.static_analysis.bandit_scanner.subprocess.run")
+    @patch("app.static_analysis.bandit_scanner.run_bounded_subprocess")
     def test_missing_installation(self, mock_run) -> None:
         mock_run.side_effect = FileNotFoundError("not found")
         result = BanditScanner().scan("x = 1\n", "a.py", "python")
         self.assertEqual(result.status, "unavailable")
 
-    @patch("app.static_analysis.bandit_scanner.subprocess.run")
+    @patch("app.static_analysis.bandit_scanner.run_bounded_subprocess")
     def test_no_module_named_bandit(self, mock_run) -> None:
         mock_run.return_value = _completed(returncode=1, stderr="No module named bandit")
         result = BanditScanner().scan("x = 1\n", "a.py", "python")
         self.assertEqual(result.status, "unavailable")
 
-    @patch("app.static_analysis.bandit_scanner.subprocess.run")
+    @patch("app.static_analysis.bandit_scanner.run_bounded_subprocess")
     def test_timeout(self, mock_run) -> None:
         mock_run.side_effect = subprocess.TimeoutExpired(cmd=["bandit"], timeout=15)
         result = BanditScanner().scan("x = 1\n", "a.py", "python")
         self.assertEqual(result.status, "timed_out")
 
-    @patch("app.static_analysis.bandit_scanner.subprocess.run")
+    @patch("app.static_analysis.bandit_scanner.run_bounded_subprocess")
     def test_unexpected_exit_code(self, mock_run) -> None:
         mock_run.return_value = _completed(returncode=2, stderr="error")
         result = BanditScanner().scan("x = 1\n", "a.py", "python")
@@ -147,14 +176,13 @@ class TestSemgrepScanner(unittest.TestCase):
         result = SemgrepScanner().scan("eval(x);", "a.js", "javascript")
         self.assertEqual(result.status, "unavailable")
 
-    @patch("app.static_analysis.semgrep_scanner.subprocess.run")
+    @patch("app.static_analysis.semgrep_scanner.run_bounded_subprocess")
     def test_valid_scan_mapping_and_temp_cleanup(self, mock_run) -> None:
         captured_target: list[Path] = []
 
         def fake_run(cmd, **_kwargs):
             captured_target.append(Path(cmd[-1]))
             self.assertIn("--metrics=off", cmd)
-            self.assertFalse(_kwargs.get("shell"))
             semgrep_json = json.dumps(
                 {
                     "results": [
@@ -189,19 +217,63 @@ class TestSemgrepScanner(unittest.TestCase):
         self.assertEqual(len(result.findings), 1)
         finding = result.findings[0]
         self.assertEqual(finding.source, "semgrep")
-        # Must use original submitted file_path, not temp path
         self.assertEqual(finding.file_path, "../../evil/name.js")
         self.assertEqual(finding.severity, "medium")
         self.assertEqual(finding.confidence, "medium")
+        self.assertEqual(finding.category, "security")
         self.assertEqual(finding.line_number, 1)
         self.assertEqual(finding.evidence, "el.innerHTML = data;")
-        # Confirm temp file & directory were cleaned up
         self.assertEqual(len(captured_target), 1)
         self.assertFalse(captured_target[0].exists())
         self.assertFalse(captured_target[0].parent.exists())
 
-    @patch("app.static_analysis.semgrep_scanner.subprocess.run")
-    def test_timeout_and_invalid_json(self, mock_run) -> None:
+    @patch("app.static_analysis.semgrep_scanner.run_bounded_subprocess")
+    def test_category_fallback_known_rule_and_unknown_rule(self, mock_run) -> None:
+        semgrep_json = json.dumps(
+            {
+                "results": [
+                    {
+                        "check_id": "rules.pr-sentinel-js-eval",
+                        "start": {"line": 1},
+                        "extra": {
+                            "message": "eval usage.",
+                            "severity": "ERROR",
+                            "metadata": {},
+                        },
+                    },
+                    {
+                        "check_id": "custom.unknown-style-rule",
+                        "start": {"line": 2},
+                        "extra": {
+                            "message": "Unknown category rule.",
+                            "severity": "WARNING",
+                            "metadata": {"category": "unknown_cat", "confidence": "high"},
+                        },
+                    },
+                ]
+            }
+        )
+        mock_run.return_value = _completed(returncode=1, stdout=semgrep_json)
+
+        result = SemgrepScanner(executable="semgrep").scan(
+            "eval(x);\nconst y = 1;\n",
+            "app.js",
+            "javascript",
+        )
+        self.assertEqual(len(result.findings), 2)
+        # Allowlisted rule ID maps to security
+        self.assertEqual(result.findings[0].category, "security")
+        # Unknown category falls back conservatively to code_quality + low confidence
+        self.assertEqual(result.findings[1].category, "code_quality")
+        self.assertEqual(result.findings[1].confidence, "low")
+
+    @patch("app.static_analysis.semgrep_scanner.run_bounded_subprocess")
+    def test_output_limit_timeout_and_invalid_json(self, mock_run) -> None:
+        mock_run.return_value = _completed(returncode=1, output_limit_exceeded=True)
+        self.assertEqual(
+            SemgrepScanner(executable="semgrep").scan("eval(x)", "a.js", "javascript").status,
+            "failed",
+        )
         mock_run.side_effect = subprocess.TimeoutExpired(cmd=["semgrep"], timeout=15)
         self.assertEqual(
             SemgrepScanner(executable="semgrep").scan("eval(x)", "a.js", "javascript").status,
@@ -308,7 +380,7 @@ class TestScannerServiceAndCombinedReview(unittest.TestCase):
         )
 
         def runner(_src: str, _path: str, _lang: str):
-            findings, summary = run_static_analysis(
+            return run_static_analysis(
                 code,
                 "run.py",
                 "python",
@@ -323,7 +395,6 @@ class TestScannerServiceAndCombinedReview(unittest.TestCase):
                     ),
                 ],
             )
-            return findings, summary
 
         response = review_file(
             FileReviewRequest(source_code=code, file_path="run.py", language="python"),

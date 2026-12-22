@@ -10,6 +10,7 @@ from app.static_analysis.base import (
     StaticScanner,
     build_safe_subprocess_env,
     extract_evidence_from_source,
+    run_bounded_subprocess,
 )
 
 _BANDIT_SEVERITY_MAP: dict[str, SeverityLevel] = {
@@ -74,15 +75,11 @@ class BanditScanner(StaticScanner):
         ]
 
         try:
-            completed = subprocess.run(
+            completed = run_bounded_subprocess(
                 cmd,
-                input=source_code,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
+                input_text=source_code,
                 timeout=self._timeout,
-                shell=False,
+                max_output_bytes=self._max_output_bytes,
                 env=build_safe_subprocess_env(),
             )
         except FileNotFoundError:
@@ -104,6 +101,13 @@ class BanditScanner(StaticScanner):
                 message="Bandit process could not be executed safely.",
             )
 
+        if completed.output_limit_exceeded:
+            return ScanResult(
+                tool_name="bandit",
+                status="failed",
+                message="Bandit output exceeded the configured size limit.",
+            )
+
         stderr_lower = (completed.stderr or "").lower()
         if "no module named bandit" in stderr_lower:
             return ScanResult(
@@ -121,13 +125,6 @@ class BanditScanner(StaticScanner):
             )
 
         stdout = completed.stdout or ""
-        if len(stdout.encode("utf-8")) > self._max_output_bytes:
-            return ScanResult(
-                tool_name="bandit",
-                status="failed",
-                message="Bandit output exceeded the configured size limit.",
-            )
-
         if not stdout.strip():
             return ScanResult(
                 tool_name="bandit",

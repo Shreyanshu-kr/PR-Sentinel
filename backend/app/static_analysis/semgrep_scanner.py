@@ -13,6 +13,7 @@ from app.static_analysis.base import (
     StaticScanner,
     build_safe_subprocess_env,
     extract_evidence_from_source,
+    run_bounded_subprocess,
 )
 
 # Allowlisted extensions derived ONLY from the normalized language name.
@@ -38,6 +39,21 @@ _SEMGREP_CONFIDENCE_MAP: dict[str, ConfidenceLevel] = {
     "HIGH": "high",
     "MEDIUM": "medium",
     "LOW": "low",
+}
+
+_VALID_CATEGORIES = frozenset({"bug", "security", "performance", "code_quality"})
+
+# Explicit allowlist fallback for bundled rule IDs when metadata.category is missing.
+_RULE_ID_CATEGORY_MAP: dict[str, FindingCategory] = {
+    "pr-sentinel-python-command-injection": "security",
+    "pr-sentinel-python-subprocess-shell": "security",
+    "pr-sentinel-python-eval-exec": "security",
+    "pr-sentinel-python-unsafe-deserialization": "security",
+    "pr-sentinel-js-eval": "security",
+    "pr-sentinel-js-innerhtml": "security",
+    "pr-sentinel-react-dangerous-html": "security",
+    "pr-sentinel-java-runtime-exec": "security",
+    "pr-sentinel-c-unsafe-string-copy": "security",
 }
 
 _DEFAULT_RULES_PATH = Path(__file__).resolve().parent / "rules" / "semgrep.yml"
@@ -133,14 +149,10 @@ class SemgrepScanner(StaticScanner):
                     str(target_path),
                 ]
 
-                completed = subprocess.run(
+                completed = run_bounded_subprocess(
                     cmd,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
                     timeout=self._timeout,
-                    shell=False,
+                    max_output_bytes=self._max_output_bytes,
                     env=build_safe_subprocess_env(),
                 )
         except FileNotFoundError:
@@ -162,6 +174,13 @@ class SemgrepScanner(StaticScanner):
                 message="Semgrep process could not be executed safely.",
             )
 
+        if completed.output_limit_exceeded:
+            return ScanResult(
+                tool_name="semgrep",
+                status="failed",
+                message="Semgrep output exceeded the configured size limit.",
+            )
+
         if completed.returncode not in (0, 1):
             return ScanResult(
                 tool_name="semgrep",
@@ -170,13 +189,6 @@ class SemgrepScanner(StaticScanner):
             )
 
         stdout = completed.stdout or ""
-        if len(stdout.encode("utf-8")) > self._max_output_bytes:
-            return ScanResult(
-                tool_name="semgrep",
-                status="failed",
-                message="Semgrep output exceeded the configured size limit.",
-            )
-
         if not stdout.strip():
             return ScanResult(
                 tool_name="semgrep",
@@ -246,15 +258,21 @@ class SemgrepScanner(StaticScanner):
             severity = _SEMGREP_SEVERITY_MAP.get(
                 str(extra.get("severity") or "WARNING").upper(), "medium"
             )
-            confidence = _SEMGREP_CONFIDENCE_MAP.get(
-                str(metadata.get("confidence") or "MEDIUM").upper(), "medium"
-            )
-            raw_category = str(metadata.get("category") or "security").lower()
-            category: FindingCategory = (
-                raw_category
-                if raw_category in {"bug", "security", "performance", "code_quality"}
-                else "security"
-            )
+            raw_category = str(metadata.get("category") or "").strip().lower()
+            if raw_category in _VALID_CATEGORIES:
+                category: FindingCategory = raw_category  # type: ignore[assignment]
+                confidence = _SEMGREP_CONFIDENCE_MAP.get(
+                    str(metadata.get("confidence") or "MEDIUM").upper(), "medium"
+                )
+            elif check_id in _RULE_ID_CATEGORY_MAP:
+                category = _RULE_ID_CATEGORY_MAP[check_id]
+                confidence = _SEMGREP_CONFIDENCE_MAP.get(
+                    str(metadata.get("confidence") or "MEDIUM").upper(), "medium"
+                )
+            else:
+                # Conservative fallback for unknown/uncategorized rules
+                category = "code_quality"
+                confidence = "low"
             suggestion = str(
                 metadata.get("suggestion")
                 or "Review this Semgrep finding and remediate the flagged pattern."
