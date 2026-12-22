@@ -4,17 +4,20 @@ import CodeViewer from './components/github/CodeViewer'
 import RepositoryExplorer from './components/github/RepositoryExplorer'
 import RepositoryInput from './components/github/RepositoryInput'
 import RepositoryOverview from './components/github/RepositoryOverview'
+import ReviewDashboard from './components/review/ReviewDashboard'
 import {
   fetchHealth,
   fetchRepository,
   fetchRepositoryFile,
   fetchRepositoryTree,
 } from './services/githubApi'
+import { reviewSourceFile } from './services/reviewApi'
 import type {
   FileContentResponse,
   RepositoryInfo,
   RepositoryTreeResponse,
 } from './types/github'
+import type { ReviewResponse } from './types/review'
 
 const HEALTH_POLL_INTERVAL_MS = 30_000
 
@@ -34,10 +37,29 @@ export default function App() {
   const [fileLoading, setFileLoading] = useState(false)
   const [fileError, setFileError] = useState<string | null>(null)
   const [fileContent, setFileContent] = useState<FileContentResponse | null>(null)
+  const [highlightedLine, setHighlightedLine] = useState<number | null>(null)
+
+  const [reviewLoading, setReviewLoading] = useState(false)
+  const [reviewError, setReviewError] = useState<string | null>(null)
+  const [reviewResult, setReviewResult] = useState<ReviewResponse | null>(null)
 
   const fileCacheRef = useRef<Map<string, FileContentResponse>>(new Map())
   const activeRepoRequestRef = useRef(0)
   const activeFileRequestRef = useRef(0)
+  const activeReviewRequestRef = useRef(0)
+  const reviewAbortRef = useRef<AbortController | null>(null)
+
+  const clearReviewState = useCallback(() => {
+    activeReviewRequestRef.current += 1
+    if (reviewAbortRef.current) {
+      reviewAbortRef.current.abort()
+      reviewAbortRef.current = null
+    }
+    setReviewLoading(false)
+    setReviewError(null)
+    setReviewResult(null)
+    setHighlightedLine(null)
+  }, [])
 
   useEffect(() => {
     let mounted = true
@@ -74,55 +96,63 @@ export default function App() {
       mounted = false
       window.clearInterval(intervalId)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
-    }
-  }, [])
-
-  const handleAnalyzeRepository = useCallback(async (url: string) => {
-    const requestId = ++activeRepoRequestRef.current
-    activeFileRequestRef.current += 1
-
-    setRepoLoading(true)
-    setRepoError(null)
-    setTreeLoading(true)
-    setRepository(null)
-    setTree(null)
-    setSelectedPath(null)
-    setFileContent(null)
-    setFileError(null)
-    fileCacheRef.current.clear()
-
-    try {
-      const repoInfo = await fetchRepository(url)
-      if (activeRepoRequestRef.current !== requestId) return
-      setRepository(repoInfo)
-      setRepoLoading(false)
-
-      const repoTree = await fetchRepositoryTree(
-        repoInfo.owner,
-        repoInfo.name,
-        repoInfo.default_branch,
-      )
-      if (activeRepoRequestRef.current !== requestId) return
-      setTree(repoTree)
-    } catch (err) {
-      if (activeRepoRequestRef.current !== requestId) return
-      setRepoError(
-        err instanceof Error ? err.message : 'Failed to analyze repository.',
-      )
-      setRepoLoading(false)
-    } finally {
-      if (activeRepoRequestRef.current === requestId) {
-        setTreeLoading(false)
+      if (reviewAbortRef.current) {
+        reviewAbortRef.current.abort()
       }
     }
   }, [])
+
+  const handleAnalyzeRepository = useCallback(
+    async (url: string) => {
+      const requestId = ++activeRepoRequestRef.current
+      activeFileRequestRef.current += 1
+      clearReviewState()
+
+      setRepoLoading(true)
+      setRepoError(null)
+      setTreeLoading(true)
+      setRepository(null)
+      setTree(null)
+      setSelectedPath(null)
+      setFileContent(null)
+      setFileError(null)
+      fileCacheRef.current.clear()
+
+      try {
+        const repoInfo = await fetchRepository(url)
+        if (activeRepoRequestRef.current !== requestId) return
+        setRepository(repoInfo)
+        setRepoLoading(false)
+
+        const repoTree = await fetchRepositoryTree(
+          repoInfo.owner,
+          repoInfo.name,
+          repoInfo.default_branch,
+        )
+        if (activeRepoRequestRef.current !== requestId) return
+        setTree(repoTree)
+      } catch (err) {
+        if (activeRepoRequestRef.current !== requestId) return
+        setRepoError(
+          err instanceof Error ? err.message : 'Failed to analyze repository.',
+        )
+        setRepoLoading(false)
+      } finally {
+        if (activeRepoRequestRef.current === requestId) {
+          setTreeLoading(false)
+        }
+      }
+    },
+    [clearReviewState],
+  )
 
   const handleSelectFile = useCallback(
     async (path: string) => {
       if (!repository) return
 
-      // Invalidate any pending file request BEFORE checking the cache
+      // Invalidate any pending file request and clear old review state BEFORE cache lookup
       const requestId = ++activeFileRequestRef.current
+      clearReviewState()
       setSelectedPath(path)
       setFileError(null)
 
@@ -158,8 +188,52 @@ export default function App() {
         }
       }
     },
-    [repository],
+    [repository, clearReviewState],
   )
+
+  const handleReviewFile = useCallback(async () => {
+    if (!fileContent || fileContent.is_binary || fileContent.content === null) {
+      return
+    }
+
+    const requestId = ++activeReviewRequestRef.current
+    if (reviewAbortRef.current) {
+      reviewAbortRef.current.abort()
+    }
+    const controller = new AbortController()
+    reviewAbortRef.current = controller
+
+    setReviewLoading(true)
+    setReviewError(null)
+    setReviewResult(null)
+    setHighlightedLine(null)
+
+    try {
+      const result = await reviewSourceFile(
+        {
+          source_code: fileContent.content,
+          file_path: fileContent.path,
+          language: fileContent.language !== 'text' ? fileContent.language : undefined,
+        },
+        controller.signal,
+      )
+      if (activeReviewRequestRef.current !== requestId) return
+      setReviewResult(result)
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
+      if (activeReviewRequestRef.current !== requestId) return
+      setReviewError(
+        err instanceof Error ? err.message : 'Unable to complete code review.',
+      )
+    } finally {
+      if (activeReviewRequestRef.current === requestId) {
+        setReviewLoading(false)
+        if (reviewAbortRef.current === controller) {
+          reviewAbortRef.current = null
+        }
+      }
+    }
+  }, [fileContent])
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -174,7 +248,7 @@ export default function App() {
                 PR Sentinel
               </h1>
               <p className="mt-1 text-xs text-slate-400">
-                Repository Intelligence Platform · Phase 2
+                AI Code Review Dashboard · Phase 3.4
               </p>
             </div>
           </div>
@@ -230,8 +304,20 @@ export default function App() {
                 loading={fileLoading}
                 error={fileError}
                 selectedPath={selectedPath}
+                onReviewFile={() => void handleReviewFile()}
+                reviewLoading={reviewLoading}
+                highlightedLine={highlightedLine}
               />
             </div>
+
+            <ReviewDashboard
+              key={selectedPath ?? 'none'}
+              review={reviewResult}
+              loading={reviewLoading}
+              error={reviewError}
+              filePath={selectedPath}
+              onJumpToLine={(line) => setHighlightedLine(line)}
+            />
           </>
         )}
       </main>
