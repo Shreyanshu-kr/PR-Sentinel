@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ShieldCheck } from 'lucide-react'
+import { ShieldCheck, FileCode2, FolderGit2, ShieldAlert } from 'lucide-react'
 import CodeViewer from './components/github/CodeViewer'
 import RepositoryExplorer from './components/github/RepositoryExplorer'
 import RepositoryInput from './components/github/RepositoryInput'
@@ -312,12 +312,14 @@ export default function App() {
                 PR Sentinel
               </h1>
               <p className="mt-1 text-xs text-slate-400">
-                AI Code Review Platform · Phase 3.5
+                Repository Intelligence &amp; Code Review · Phase 3.6
               </p>
             </div>
           </div>
 
           <div
+            role="status"
+            aria-live="polite"
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
               backendStatus === 'online'
                 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
@@ -350,6 +352,47 @@ export default function App() {
           error={repoError}
           onAnalyze={(url) => void handleAnalyzeRepository(url)}
         />
+
+        {!repository && !repoLoading && !repoError && (
+          <section
+            aria-label="Getting Started"
+            className="grid grid-cols-1 gap-4 rounded-xl border border-slate-800/80 bg-slate-900/40 p-6 sm:grid-cols-3"
+          >
+            <div className="space-y-1.5">
+              <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-950 text-indigo-400">
+                <FolderGit2 className="h-4 w-4" />
+              </div>
+              <h3 className="text-sm font-semibold text-slate-200">
+                1. Load a Repository
+              </h3>
+              <p className="text-xs leading-relaxed text-slate-400">
+                Paste any public HTTPS GitHub repository URL to inspect metadata and browse its file hierarchy.
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-950 text-sky-400">
+                <FileCode2 className="h-4 w-4" />
+              </div>
+              <h3 className="text-sm font-semibold text-slate-200">
+                2. Inspect or Review Files
+              </h3>
+              <p className="text-xs leading-relaxed text-slate-400">
+                Read source files safely in the viewer and explicitly trigger single-file AI + static analysis.
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-950 text-amber-400">
+                <ShieldAlert className="h-4 w-4" />
+              </div>
+              <h3 className="text-sm font-semibold text-slate-200">
+                3. Review the Repository
+              </h3>
+              <p className="text-xs leading-relaxed text-slate-400">
+                Run bounded repository-wide scans combining Bandit, local Semgrep rules, and Gemini AI findings.
+              </p>
+            </div>
+          </section>
+        )}
 
         {repository && (
           <>

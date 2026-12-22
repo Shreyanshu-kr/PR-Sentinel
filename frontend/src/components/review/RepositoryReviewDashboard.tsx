@@ -323,7 +323,17 @@ export default function RepositoryReviewDashboard({
             />
           )}
 
-          {review.findings.length === 0 ? (
+          {review.total_analyzed_files === 0 && review.findings.length === 0 ? (
+            <div className="rounded-xl border border-slate-700/80 bg-slate-900/60 px-6 py-10 text-center">
+              <AlertTriangle className="mx-auto h-7 w-7 text-slate-400" />
+              <p className="mt-3 text-sm font-semibold text-slate-200">
+                No eligible source files were analyzed
+              </p>
+              <p className="mx-auto mt-1 max-w-md text-xs text-slate-400">
+                All discovered files were excluded, unsupported, or failed to load. Expand Skipped Files or Warnings above for details.
+              </p>
+            </div>
+          ) : review.findings.length === 0 ? (
             <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-6 py-10 text-center">
               <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-400" />
               <p className="mt-3 text-sm font-semibold text-emerald-200">
