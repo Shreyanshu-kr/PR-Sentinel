@@ -2,9 +2,9 @@
 
 **AI-Powered Code Review & Repository Intelligence Platform**
 
-> Current stage: **Phase 3.4 — Professional AI Code Review Dashboard**  
-> Analyze public GitHub repositories, inspect source files, click **Review This File**, and explore unified Bandit + Semgrep + Gemini findings with filtering and line highlighting.  
-> Full repository scanning, RAG, GitHub OAuth, and PostgreSQL will be added in later phases.
+> Current stage: **Phase 3.5 — Full Repository AI Code Review**  
+> Analyze public GitHub repositories, inspect individual source files, and run bounded repository-wide or single-file code reviews combining Bandit, local Semgrep rules, and Google Gemini AI.  
+> RAG, GitHub OAuth, and PostgreSQL will be added in later phases.
 
 ---
 
@@ -50,6 +50,13 @@
 - Clickable line references that scroll to and highlight the relevant line in the Source Code Viewer
 - Configurable Vite backend proxy via `VITE_API_PROXY_TARGET` (defaults to `http://127.0.0.1:8000`)
 - Safe plain-text/code evidence rendering (never `dangerouslySetInnerHTML`) and stale-request cancellation when switching files
+
+### Phase 3.5 (Full Repository AI Code Review)
+- Bounded repository-wide review endpoint: `POST /api/review/repository` (runs synchronously with `ThreadPoolExecutor` concurrency limits; no Redis/database required)
+- Smart file selection (`backend/app/services/repository_file_selector.py`) excluding `.git`, `node_modules`, `.venv`, `dist`, `build`, `vendor`, lockfiles, minified/generated files, and **secret/credential files** (`.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa`, `credentials.json`, etc.)
+- Configurable limits: `REPO_REVIEW_MAX_FILES` (default `10`), `REPO_REVIEW_MAX_FILE_BYTES` (default `64 KB`), `REPO_REVIEW_MAX_TOTAL_BYTES` (default `256 KB`), `REPO_REVIEW_MAX_CONCURRENCY` (default `3`)
+- Repository-level aggregation (`severity_counts`, `category_counts`, `findings_by_file`, `skipped_files`, `warnings`, and aggregated `static_analysis` summary)
+- Explicit **Review Entire Repository** action with grouped findings, collapsible skipped files, warnings banner, filters, and click-to-open file/line navigation
 
 ---
 
@@ -315,6 +322,20 @@ Invoke-RestMethod -Method Post `
 - **`overall_status`:** `needs_attention` when one or more accepted findings exist, or `passed` when `findings` is empty.
 - **Errors:** `400` empty/invalid input, `413` oversized source code (`> 100 KB` default), `422` missing required fields, `429` Gemini rate limit/quota, `502` malformed AI response/network failure, `503` missing API key or unavailable model, `504` timeout.
 
+### `POST /api/review/repository`
+Discover eligible source files in a public GitHub repository, analyze them using Bandit + Semgrep + Gemini, and return an aggregated report.
+
+**Request body:**
+```json
+{
+  "url": "https://github.com/pallets/flask",
+  "branch": "main",
+  "max_files": 10
+}
+```
+
+Returns `repository`, `branch`, `overall_status` (`passed`, `needs_attention`, or `partial`), `summary`, `total_discovered_files`, `total_analyzed_files`, `total_findings`, `severity_counts`, `category_counts`, `findings`, `findings_by_file`, `skipped_files` (with reasons), `warnings`, and aggregated `static_analysis` summary.
+
 ---
 
 ## Gemini API Configuration (`backend/.env`)
@@ -349,4 +370,4 @@ Invoke-RestMethod -Method Post `
 - **Very large repositories:** GitHub may truncate recursive trees; the UI displays a warning when `truncated` or `limit_reached` is true.
 - **AI analysis accuracy:** AI-powered static review highlights *potential* issues and does **not** guarantee vulnerability detection or eliminate false positives or false negatives. Prompt-injection defenses reduce risk but cannot guarantee complete immunity against every adversarial prompt.
 - **Static analysis limitations:** Bandit targets Python security checks only; bundled Semgrep rules cover a focused initial set of patterns (Python, JavaScript, TypeScript, Java, C, C++). A clean scan does **not** prove the submitted code is secure.
-- **Single-file dashboard scope:** Phase 3.4 reviews one selected file at a time; full repository scanning and pull request automation are not yet implemented.
+- **Repository review bounds:** Phase 3.5 analyzes a bounded subset of eligible source files per request (`REPO_REVIEW_MAX_FILES=10`, `REPO_REVIEW_MAX_FILE_BYTES=65536`, `REPO_REVIEW_MAX_TOTAL_BYTES=262144`) using a synchronous bounded request-response workflow without persistent background jobs. Large repositories may report skipped files or truncated trees.
