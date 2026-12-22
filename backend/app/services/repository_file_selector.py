@@ -69,8 +69,13 @@ _SECRET_EXTENSIONS = frozenset(
         ".kdbx",
         ".gpg",
         ".asc",
+        ".ppk",
+        ".ovpn",
+        ".tfstate",
     }
 )
+
+_SECRET_DIRS = frozenset({".aws", ".ssh", ".gcp", ".gnupg"})
 
 _SECRET_FILENAMES = frozenset(
     {
@@ -79,12 +84,19 @@ _SECRET_FILENAMES = frozenset(
         ".npmrc",
         ".pypirc",
         ".htpasswd",
+        ".dockercfg",
+        "authorized_keys",
+        "known_hosts",
+        "kubeconfig",
+        "terraform.tfvars",
         "id_rsa",
         "id_dsa",
         "id_ecdsa",
         "id_ed25519",
         "credentials.json",
         "service-account.json",
+        "service_account.json",
+        "gcloud-credentials.json",
         "secrets.json",
         "secrets.yaml",
         "secrets.yml",
@@ -118,7 +130,11 @@ def is_secret_or_credential_path(path: str) -> bool:
     name_lower = posix.name.lower()
     suffix_lower = posix.suffix.lower()
 
+    if any(part.lower() in _SECRET_DIRS for part in posix.parts):
+        return True
     if name_lower in _SECRET_FILENAMES or suffix_lower in _SECRET_EXTENSIONS:
+        return True
+    if ".tfstate." in name_lower or name_lower.endswith(".tfvars"):
         return True
     if name_lower.startswith(".env"):
         return True
