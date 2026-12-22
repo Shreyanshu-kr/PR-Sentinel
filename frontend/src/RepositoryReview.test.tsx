@@ -253,4 +253,47 @@ describe('Full Repository Review Dashboard', () => {
       'GitHub rate limit exceeded.',
     )
   })
+
+  it('shows honest empty message when zero eligible files were analyzed', async () => {
+    const emptyRepoReview: RepositoryReviewResponse = {
+      ...mockRepoReview,
+      overall_status: 'passed',
+      summary: 'No eligible source files were analyzed in acme/demo (1 skipped).',
+      total_discovered_files: 1,
+      total_analyzed_files: 0,
+      total_findings: 0,
+      severity_counts: { critical: 0, high: 0, medium: 0, low: 0 },
+      category_counts: { bug: 0, security: 0, performance: 0, code_quality: 0 },
+      findings: [],
+      findings_by_file: [],
+      warnings: [],
+    }
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.includes('/api/health')) return Promise.resolve(jsonResponse(mockHealth))
+      if (url.includes('/api/github/repository')) return Promise.resolve(jsonResponse(mockRepo))
+      if (url.includes('/api/github/tree')) return Promise.resolve(jsonResponse(mockTree))
+      if (url.includes('/api/review/repository')) {
+        return Promise.resolve(jsonResponse(emptyRepoReview))
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`))
+    })
+
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.type(
+      screen.getByLabelText('GitHub repository URL'),
+      'https://github.com/acme/demo',
+    )
+    await user.click(screen.getByRole('button', { name: /analyze repository/i }))
+    await user.click(
+      await screen.findByRole('button', { name: /review entire repository/i }),
+    )
+
+    expect(
+      await screen.findByText('No eligible source files were analyzed'),
+    ).toBeInTheDocument()
+  })
 })
