@@ -5,12 +5,16 @@ import {
   GitBranch,
   GitFork,
   Globe,
+  Loader2,
+  ShieldAlert,
   Star,
 } from 'lucide-react'
 import type { RepositoryInfo } from '../../types/github'
 
 interface RepositoryOverviewProps {
   repository: RepositoryInfo
+  onReviewRepository?: () => void
+  repoReviewLoading?: boolean
 }
 
 function formatNumber(value: number): string {
@@ -30,6 +34,8 @@ function formatUpdatedDate(iso: string | null): string {
 
 export default function RepositoryOverview({
   repository,
+  onReviewRepository,
+  repoReviewLoading = false,
 }: RepositoryOverviewProps) {
   return (
     <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6">
@@ -54,15 +60,37 @@ export default function RepositoryOverview({
           </p>
         </div>
 
-        <a
-          href={repository.html_url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-slate-600 hover:bg-slate-800 hover:text-white"
-        >
-          Open on GitHub
-          <ExternalLink className="h-3.5 w-3.5" />
-        </a>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {onReviewRepository && (
+            <button
+              type="button"
+              onClick={onReviewRepository}
+              disabled={repoReviewLoading}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+            >
+              {repoReviewLoading ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Reviewing Repo...
+                </>
+              ) : (
+                <>
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  Review Entire Repository
+                </>
+              )}
+            </button>
+          )}
+          <a
+            href={repository.html_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-slate-600 hover:bg-slate-800 hover:text-white"
+          >
+            Open on GitHub
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        </div>
       </div>
 
       <div className="mt-5 grid grid-cols-2 gap-3 border-t border-slate-800 pt-4 sm:grid-cols-3 lg:grid-cols-5">

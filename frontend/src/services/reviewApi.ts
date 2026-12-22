@@ -1,5 +1,10 @@
 import { ApiError } from './githubApi'
-import type { ReviewRequest, ReviewResponse } from '../types/review'
+import type {
+  RepositoryReviewRequest,
+  RepositoryReviewResponse,
+  ReviewRequest,
+  ReviewResponse,
+} from '../types/review'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
@@ -23,6 +28,7 @@ const VALID_STATIC_STATUSES = new Set([
   'unavailable',
   'failed',
 ])
+const VALID_REPO_REVIEW_STATUSES = new Set(['passed', 'needs_attention', 'partial'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -171,6 +177,119 @@ export async function reviewSourceFile(
   if (!isValidReviewResponse(data)) {
     throw new ApiError(
       'Received an unexpected response format from the review API.',
+      502,
+    )
+  }
+
+  return data
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+function isValidCounts(value: unknown, keys: string[]): boolean {
+  if (!isRecord(value)) return false
+  return keys.every((key) => isNonNegativeInt(value[key]))
+}
+
+function isValidSkippedFile(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.path) &&
+    isNonEmptyString(value.reason)
+  )
+}
+
+function isValidFileGroup(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.file_path) &&
+    isNonNegativeInt(value.findings_count) &&
+    Array.isArray(value.findings) &&
+    value.findings.every(isValidFinding)
+  )
+}
+
+export function isValidRepositoryReviewResponse(
+  value: unknown,
+): value is RepositoryReviewResponse {
+  if (!isRecord(value)) return false
+  if (!isRecord(value.repository) || !isNonEmptyString(value.repository.full_name)) {
+    return false
+  }
+  return (
+    isNonEmptyString(value.branch) &&
+    typeof value.overall_status === 'string' &&
+    VALID_REPO_REVIEW_STATUSES.has(value.overall_status) &&
+    isNonEmptyString(value.summary) &&
+    isNonNegativeInt(value.total_discovered_files) &&
+    isNonNegativeInt(value.total_analyzed_files) &&
+    isNonNegativeInt(value.total_findings) &&
+    isValidCounts(value.severity_counts, ['critical', 'high', 'medium', 'low']) &&
+    isValidCounts(value.category_counts, ['bug', 'security', 'performance', 'code_quality']) &&
+    Array.isArray(value.findings) &&
+    value.findings.every(isValidFinding) &&
+    Array.isArray(value.findings_by_file) &&
+    value.findings_by_file.every(isValidFileGroup) &&
+    Array.isArray(value.skipped_files) &&
+    value.skipped_files.every(isValidSkippedFile) &&
+    Array.isArray(value.warnings) &&
+    value.warnings.every((w) => typeof w === 'string') &&
+    value.static_analysis !== null &&
+    value.static_analysis !== undefined &&
+    isValidStaticAnalysis(value.static_analysis)
+  )
+}
+
+export async function reviewRepository(
+  request: RepositoryReviewRequest,
+  signal?: AbortSignal,
+): Promise<RepositoryReviewResponse> {
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/api/review/repository`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(request),
+      signal,
+    })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err
+    }
+    throw new ApiError(
+      'Cannot reach the PR Sentinel backend. Make sure FastAPI is running.',
+      0,
+    )
+  }
+
+  if (!response.ok) {
+    let detail: string | undefined
+    try {
+      const body = (await response.json()) as { detail?: unknown }
+      if (typeof body?.detail === 'string' && body.detail.trim()) {
+        detail = body.detail
+      }
+    } catch {
+      // Use friendly fallback
+    }
+    throw new ApiError(getFriendlyHttpMessage(response.status, detail), response.status)
+  }
+
+  let data: unknown
+  try {
+    data = await response.json()
+  } catch {
+    throw new ApiError('Received an invalid JSON response from the repository review API.', 502)
+  }
+
+  if (!isValidRepositoryReviewResponse(data)) {
+    throw new ApiError(
+      'Received an unexpected response format from the repository review API.',
       502,
     )
   }

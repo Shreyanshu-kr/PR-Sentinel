@@ -4,6 +4,7 @@ import CodeViewer from './components/github/CodeViewer'
 import RepositoryExplorer from './components/github/RepositoryExplorer'
 import RepositoryInput from './components/github/RepositoryInput'
 import RepositoryOverview from './components/github/RepositoryOverview'
+import RepositoryReviewDashboard from './components/review/RepositoryReviewDashboard'
 import ReviewDashboard from './components/review/ReviewDashboard'
 import {
   fetchHealth,
@@ -11,13 +12,13 @@ import {
   fetchRepositoryFile,
   fetchRepositoryTree,
 } from './services/githubApi'
-import { reviewSourceFile } from './services/reviewApi'
+import { reviewRepository, reviewSourceFile } from './services/reviewApi'
 import type {
   FileContentResponse,
   RepositoryInfo,
   RepositoryTreeResponse,
 } from './types/github'
-import type { ReviewResponse } from './types/review'
+import type { RepositoryReviewResponse, ReviewResponse } from './types/review'
 
 const HEALTH_POLL_INTERVAL_MS = 30_000
 
@@ -43,11 +44,18 @@ export default function App() {
   const [reviewError, setReviewError] = useState<string | null>(null)
   const [reviewResult, setReviewResult] = useState<ReviewResponse | null>(null)
 
+  const [repoReviewLoading, setRepoReviewLoading] = useState(false)
+  const [repoReviewError, setRepoReviewError] = useState<string | null>(null)
+  const [repoReviewResult, setRepoReviewResult] =
+    useState<RepositoryReviewResponse | null>(null)
+
   const fileCacheRef = useRef<Map<string, FileContentResponse>>(new Map())
   const activeRepoRequestRef = useRef(0)
   const activeFileRequestRef = useRef(0)
   const activeReviewRequestRef = useRef(0)
+  const activeRepoReviewRequestRef = useRef(0)
   const reviewAbortRef = useRef<AbortController | null>(null)
+  const repoReviewAbortRef = useRef<AbortController | null>(null)
 
   const clearReviewState = useCallback(() => {
     activeReviewRequestRef.current += 1
@@ -59,6 +67,17 @@ export default function App() {
     setReviewError(null)
     setReviewResult(null)
     setHighlightedLine(null)
+  }, [])
+
+  const clearRepoReviewState = useCallback(() => {
+    activeRepoReviewRequestRef.current += 1
+    if (repoReviewAbortRef.current) {
+      repoReviewAbortRef.current.abort()
+      repoReviewAbortRef.current = null
+    }
+    setRepoReviewLoading(false)
+    setRepoReviewError(null)
+    setRepoReviewResult(null)
   }, [])
 
   useEffect(() => {
@@ -99,6 +118,9 @@ export default function App() {
       if (reviewAbortRef.current) {
         reviewAbortRef.current.abort()
       }
+      if (repoReviewAbortRef.current) {
+        repoReviewAbortRef.current.abort()
+      }
     }
   }, [])
 
@@ -107,6 +129,7 @@ export default function App() {
       const requestId = ++activeRepoRequestRef.current
       activeFileRequestRef.current += 1
       clearReviewState()
+      clearRepoReviewState()
 
       setRepoLoading(true)
       setRepoError(null)
@@ -143,18 +166,19 @@ export default function App() {
         }
       }
     },
-    [clearReviewState],
+    [clearReviewState, clearRepoReviewState],
   )
 
   const handleSelectFile = useCallback(
-    async (path: string) => {
+    async (path: string, lineToHighlight: number | null = null) => {
       if (!repository) return
 
-      // Invalidate any pending file request and clear old review state BEFORE cache lookup
+      // Invalidate any pending file request and clear old single-file review BEFORE cache lookup
       const requestId = ++activeFileRequestRef.current
       clearReviewState()
       setSelectedPath(path)
       setFileError(null)
+      setHighlightedLine(lineToHighlight)
 
       const cacheKey = `${repository.owner}/${repository.name}@${repository.default_branch}:${path}`
       const cached = fileCacheRef.current.get(cacheKey)
@@ -235,6 +259,46 @@ export default function App() {
     }
   }, [fileContent])
 
+  const handleReviewRepository = useCallback(async () => {
+    if (!repository) return
+
+    const requestId = ++activeRepoReviewRequestRef.current
+    if (repoReviewAbortRef.current) {
+      repoReviewAbortRef.current.abort()
+    }
+    const controller = new AbortController()
+    repoReviewAbortRef.current = controller
+
+    setRepoReviewLoading(true)
+    setRepoReviewError(null)
+    setRepoReviewResult(null)
+
+    try {
+      const result = await reviewRepository(
+        {
+          url: repository.html_url,
+          branch: repository.default_branch,
+        },
+        controller.signal,
+      )
+      if (activeRepoReviewRequestRef.current !== requestId) return
+      setRepoReviewResult(result)
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
+      if (activeRepoReviewRequestRef.current !== requestId) return
+      setRepoReviewError(
+        err instanceof Error ? err.message : 'Unable to complete repository review.',
+      )
+    } finally {
+      if (activeRepoReviewRequestRef.current === requestId) {
+        setRepoReviewLoading(false)
+        if (repoReviewAbortRef.current === controller) {
+          repoReviewAbortRef.current = null
+        }
+      }
+    }
+  }, [repository])
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <header className="sticky top-0 z-10 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
@@ -248,7 +312,7 @@ export default function App() {
                 PR Sentinel
               </h1>
               <p className="mt-1 text-xs text-slate-400">
-                AI Code Review Dashboard · Phase 3.4
+                AI Code Review Platform · Phase 3.5
               </p>
             </div>
           </div>
@@ -289,7 +353,22 @@ export default function App() {
 
         {repository && (
           <>
-            <RepositoryOverview repository={repository} />
+            <RepositoryOverview
+              repository={repository}
+              onReviewRepository={() => void handleReviewRepository()}
+              repoReviewLoading={repoReviewLoading}
+            />
+
+            <RepositoryReviewDashboard
+              key={repository.full_name}
+              review={repoReviewResult}
+              loading={repoReviewLoading}
+              error={repoReviewError}
+              repoFullName={repository.full_name}
+              onOpenFindingLocation={(filePath, line) =>
+                void handleSelectFile(filePath, line)
+              }
+            />
 
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
               <RepositoryExplorer
