@@ -62,6 +62,18 @@
 
 ## Project Architecture
 
+```mermaid
+flowchart LR
+  UI["React Frontend"] --> API["FastAPI Backend"]
+  API --> GH["GitHub Repository Integration"]
+  GH --> SEL["Repository File Selection"]
+  SEL --> AI["Gemini AI Review Provider"]
+  SEL --> SA["Bandit + Local Semgrep"]
+  AI --> AGG["Validation & Aggregation"]
+  SA --> AGG
+  AGG --> DASH["Review Dashboard"]
+```
+
 ```text
 PR-Sentinel/
 ├── backend/
@@ -358,6 +370,30 @@ Returns `repository`, `branch`, `overall_status` (`passed`, `needs_attention`, o
 - `https://github.com/pallets/flask`
 - `https://github.com/fastapi/fastapi`
 - `https://github.com/vitejs/vite`
+
+---
+
+## Production Startup & Deployment Notes
+
+**Backend (do NOT use `--reload` in production):**
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+```
+
+**Frontend (build static bundle pointing at your deployed API):**
+```powershell
+cd frontend
+$env:VITE_API_BASE_URL="https://your-api-domain.example.com"
+npm run build
+```
+
+Serve `frontend/dist` via a static host or reverse proxy (Nginx, Caddy, Vercel, Netlify, etc.), and configure `BACKEND_CORS_ORIGINS` on the backend to include only your deployed frontend origin.
+
+### Deployment Security Limitations
+- Endpoints are currently unauthenticated; placing PR Sentinel directly on the public internet without rate limiting, authentication, or a reverse proxy exposes Gemini API quota and GitHub rate limits to abuse.
+- Repository review runs synchronously within bounded per-request limits (`REPO_REVIEW_MAX_FILES=10`, `REPO_REVIEW_MAX_FILE_BYTES=65536`, `REPO_REVIEW_MAX_TOTAL_BYTES=262144`) without a persistent database or background job queue.
 
 ---
 

@@ -83,6 +83,29 @@ def _read_bounded_bytes(path: Path, max_bytes: int) -> bytes:
         return handle.read(max_bytes)
 
 
+def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
+    """Best-effort termination of a subprocess and any child processes it spawned."""
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5.0,
+                shell=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=5.0)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def _output_limit_exceeded(
     stdout_path: Path,
     stderr_path: Path,
@@ -137,14 +160,12 @@ def run_bounded_subprocess(
                 output_limit_exceeded = False
                 while proc.poll() is None:
                     if time.monotonic() >= deadline:
-                        proc.kill()
-                        proc.wait()
+                        _terminate_process_tree(proc)
                         raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
 
                     if _output_limit_exceeded(stdout_path, stderr_path, max_output_bytes):
                         output_limit_exceeded = True
-                        proc.kill()
-                        proc.wait()
+                        _terminate_process_tree(proc)
                         break
 
                     time.sleep(0.05)
