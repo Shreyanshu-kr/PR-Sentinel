@@ -136,6 +136,13 @@ class Settings:
     )
     # Optional Redis URL for future multi-worker production SecurityStore
     redis_url: str | None = os.getenv("REDIS_URL") or None
+    # Explicit opt-in ONLY for single-worker production using InMemorySecurityStore.
+    # This flag does NOT detect or enforce the actual worker process count.
+    allow_in_memory_store_in_production: bool = field(
+        default_factory=lambda: _parse_bool(
+            os.getenv("ALLOW_IN_MEMORY_STORE_IN_PRODUCTION", "false")
+        )
+    )
     # Rate limits (requests per minute)
     rate_limit_file_reviews_per_minute: int = _parse_positive_int(
         os.getenv("RATE_LIMIT_FILE_REVIEWS_PER_MINUTE", "10"),
