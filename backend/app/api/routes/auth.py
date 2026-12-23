@@ -5,6 +5,11 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.core.config import settings
 from app.schemas.auth import AuthenticatedUser
+from app.security.dependencies import (
+    get_security_store,
+    validate_request_origin,
+    verify_csrf_token,
+)
 from app.security.store import SecurityStore
 from app.services.auth_service import (
     AuthConfigError,
@@ -21,10 +26,6 @@ OAUTH_STATE_COOKIE_NAME = "pr_sentinel_oauth_state"
 OAUTH_STATE_COOKIE_PATH = "/api/auth/callback"
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
-
-
-def get_security_store(request: Request) -> SecurityStore:
-    return request.app.state.security_store
 
 
 def _clear_oauth_state_cookie(response: Response) -> None:
@@ -149,6 +150,7 @@ def get_me(
         user_id=session_record.user_id,
         username=session_record.username,
         avatar_url=session_record.avatar_url,
+        csrf_token=session_record.csrf_token,
     )
 
 
@@ -158,9 +160,17 @@ def logout(
     response: Response,
     store: SecurityStore = Depends(get_security_store),
 ) -> dict[str, str]:
-    """Delete server-side session and clear the HTTP-only session cookie."""
+    """Delete server-side session and clear the HTTP-only session cookie.
+
+    Requires valid Origin and X-CSRF-Token when an active session exists; remains
+    safely idempotent when the session is already absent or expired.
+    """
     session_id = request.cookies.get(settings.session_cookie_name)
-    revoke_session(store, session_id)
+    active_session = get_authenticated_session(store, session_id)
+    if active_session is not None:
+        validate_request_origin(request)
+        verify_csrf_token(request, active_session)
+        revoke_session(store, session_id)
 
     response.delete_cookie(
         key=settings.session_cookie_name,

@@ -409,27 +409,52 @@ class TestAuthRoutesAndProductionGuard(unittest.TestCase):
         # Missing cookie -> 401
         self.assertEqual(TestClient(self.app).get("/api/auth/me").status_code, 401)
 
-        # Active cookie -> minimal profile without session_id or csrf_token
+        # Active cookie -> authenticated profile with csrf_token, never leaks session_id
         me_resp = self.client.get("/api/auth/me")
         self.assertEqual(me_resp.status_code, 200)
+        body = me_resp.json()
         self.assertEqual(
-            me_resp.json(),
+            body,
             {
                 "user_id": "99",
                 "username": "devuser",
                 "avatar_url": "https://avatars.githubusercontent.com/u/99",
+                "csrf_token": "internal-csrf",
             },
         )
         self.assertNotIn("opaque-session-id-xyz", me_resp.text)
-        self.assertNotIn("internal-csrf", me_resp.text)
 
-        # Expired session -> 401
-        self.clock.advance(3601)
+        # Active logout without CSRF/Origin is rejected (403)
+        self.assertEqual(self.client.post("/api/auth/logout").status_code, 403)
+
+        # Valid logout with Origin + CSRF deletes session
+        logout_resp = self.client.post(
+            "/api/auth/logout",
+            headers={
+                "Origin": "http://localhost:5173",
+                "X-CSRF-Token": "internal-csrf",
+            },
+        )
+        self.assertEqual(logout_resp.status_code, 200)
         self.assertEqual(self.client.get("/api/auth/me").status_code, 401)
 
-        # Repeated logout is safe
+        # Repeated logout with no active session remains safely idempotent
         self.assertEqual(self.client.post("/api/auth/logout").status_code, 200)
-        self.assertEqual(self.client.post("/api/auth/logout").status_code, 200)
+
+        # Expired session -> 401 on /api/auth/me
+        expired_sess = SessionRecord(
+            session_id="expired-session-id",
+            user_id="99",
+            username="devuser",
+            avatar_url=None,
+            csrf_token="expired-csrf",
+            created_at=self.clock(),
+            expires_at=self.clock() + 10,
+        )
+        self.store.create_session(expired_sess, ttl_seconds=10)
+        self.client.cookies.set(settings.session_cookie_name, "expired-session-id")
+        self.clock.advance(11)
+        self.assertEqual(self.client.get("/api/auth/me").status_code, 401)
 
     def test_callback_unexpected_exception_returns_safe_500_and_clears_cookie(self) -> None:
         state, _ = self._start_login()

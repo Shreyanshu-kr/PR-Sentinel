@@ -1,10 +1,12 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.schemas.repository_review import (
     RepositoryReviewRequest,
     RepositoryReviewResponse,
 )
 from app.schemas.review import FileReviewRequest, FileReviewResponse
+from app.security.dependencies import require_csrf_protected_session
+from app.security.store import SessionRecord
 from app.services.ai_provider import (
     AIProviderConfigError,
     AIProviderModelUnavailableError,
@@ -59,7 +61,10 @@ def _raise_github_http_error(exc: GitHubServiceError) -> None:
 
 
 @router.post("/file", response_model=FileReviewResponse)
-def review_source_file(request: FileReviewRequest) -> FileReviewResponse:
+def review_source_file(
+    request: FileReviewRequest,
+    _session: SessionRecord = Depends(require_csrf_protected_session),
+) -> FileReviewResponse:
     """Analyze a single source file using the configured AI provider and static scanners."""
     try:
         return review_file(request)
@@ -71,6 +76,7 @@ def review_source_file(request: FileReviewRequest) -> FileReviewResponse:
 @router.post("/repository", response_model=RepositoryReviewResponse)
 def review_github_repository(
     request: RepositoryReviewRequest,
+    _session: SessionRecord = Depends(require_csrf_protected_session),
 ) -> RepositoryReviewResponse:
     """Discover eligible source files in a public GitHub repository and aggregate review findings."""
     try:

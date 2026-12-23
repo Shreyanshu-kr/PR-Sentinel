@@ -51,7 +51,7 @@ def create_app(security_store: Optional[SecurityStore] = None) -> FastAPI:
         allow_origins=settings.cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "Accept"],
+        allow_headers=["Content-Type", "Accept", "X-CSRF-Token"],
     )
 
     @app.middleware("http")
