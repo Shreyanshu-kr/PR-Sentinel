@@ -238,6 +238,46 @@ cd ..
 
 ---
 
+## Browser-Level End-to-End Testing (Playwright)
+
+PR Sentinel uses **Playwright (Chromium)** in addition to Vitest to verify real browser interactions, routing, filtering, line highlighting, stale-response protection, and error handling against mocked API contracts.
+
+```text
+frontend/
+├── playwright.config.ts
+└── e2e/
+    ├── fixtures/mockData.ts
+    ├── helpers/apiMocks.ts
+    ├── app.spec.ts
+    ├── repository.spec.ts
+    ├── single-file-review.spec.ts
+    ├── repository-review.spec.ts
+    └── error-handling.spec.ts
+```
+
+**Install Chromium (first time on Windows PowerShell):**
+```powershell
+cd frontend
+npm ci
+npx playwright install chromium
+cd ..
+```
+
+**Run Playwright E2E tests:**
+```powershell
+cd frontend
+npm run test:e2e            # Headless Chromium
+npm run test:e2e:headed     # Visible browser window
+npm run test:e2e:report     # Open HTML test report
+cd ..
+```
+
+- External GitHub and Gemini API calls are mocked deterministically via `page.route()` — no running backend or API keys are required.
+- Vite starts automatically on `http://127.0.0.1:4173` (reusing an existing local server when not in CI).
+- GitHub Actions runs the `e2e` job on `main` and `phase-*` pushes and pull requests to `main`, uploading HTML reports and failure traces/screenshots.
+
+---
+
 ## API Endpoint Documentation
 
 ### `GET /api/health`
