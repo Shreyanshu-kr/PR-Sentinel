@@ -26,11 +26,21 @@ def _parse_positive_float(raw: str, default: float) -> float:
     return value if value > 0 else default
 
 
+def _parse_positive_int(raw: str, default: int) -> int:
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
 @dataclass(frozen=True)
 class Settings:
     app_name: str = os.getenv("APP_NAME", "PR Sentinel API")
     app_version: str = os.getenv("APP_VERSION", "0.5.0")
-    environment: str = os.getenv("ENVIRONMENT", "development")
+    environment: str = field(
+        default_factory=lambda: os.getenv("ENVIRONMENT", "development").strip().lower()
+    )
     cors_origins: List[str] = field(
         default_factory=lambda: _parse_origins(
             os.getenv(
@@ -88,6 +98,86 @@ class Settings:
     )
     repo_review_max_concurrency: int = max(
         1, min(5, int(os.getenv("REPO_REVIEW_MAX_CONCURRENCY", "3")))
+    )
+    # Authentication, session, and usage-limit settings (Phase 3.6.2)
+    github_oauth_client_id: str | None = os.getenv("GITHUB_OAUTH_CLIENT_ID") or None
+    github_oauth_client_secret: str | None = (
+        os.getenv("GITHUB_OAUTH_CLIENT_SECRET") or None
+    )
+    github_oauth_redirect_uri: str = os.getenv(
+        "GITHUB_OAUTH_REDIRECT_URI",
+        "http://localhost:5173/api/auth/callback",
+    ).strip()
+    frontend_app_url: str = os.getenv(
+        "FRONTEND_APP_URL",
+        "http://localhost:5173",
+    ).rstrip("/")
+    session_cookie_name: str = (
+        os.getenv("SESSION_COOKIE_NAME", "pr_sentinel_session").strip()
+        or "pr_sentinel_session"
+    )
+    session_cookie_secure: bool = field(
+        default_factory=lambda: _parse_bool(
+            os.getenv(
+                "SESSION_COOKIE_SECURE",
+                "true"
+                if os.getenv("ENVIRONMENT", "development").strip().lower() == "production"
+                else "false",
+            )
+        )
+    )
+    session_ttl_seconds: int = _parse_positive_int(
+        os.getenv("SESSION_TTL_SECONDS", "86400"),
+        default=86400,
+    )
+    oauth_state_ttl_seconds: int = _parse_positive_int(
+        os.getenv("OAUTH_STATE_TTL_SECONDS", "600"),
+        default=600,
+    )
+    # Optional Redis URL for future multi-worker production SecurityStore
+    redis_url: str | None = os.getenv("REDIS_URL") or None
+    # Rate limits (requests per minute)
+    rate_limit_file_reviews_per_minute: int = _parse_positive_int(
+        os.getenv("RATE_LIMIT_FILE_REVIEWS_PER_MINUTE", "10"),
+        default=10,
+    )
+    rate_limit_repo_reviews_per_minute: int = _parse_positive_int(
+        os.getenv("RATE_LIMIT_REPO_REVIEWS_PER_MINUTE", "2"),
+        default=2,
+    )
+    rate_limit_auth_per_minute: int = _parse_positive_int(
+        os.getenv("RATE_LIMIT_AUTH_PER_MINUTE", "10"),
+        default=10,
+    )
+    rate_limit_github_per_minute: int = _parse_positive_int(
+        os.getenv("RATE_LIMIT_GITHUB_PER_MINUTE", "30"),
+        default=30,
+    )
+    # Daily quotas (per UTC day)
+    daily_quota_file_reviews: int = _parse_positive_int(
+        os.getenv("DAILY_QUOTA_FILE_REVIEWS", "25"),
+        default=25,
+    )
+    daily_quota_repo_reviews: int = _parse_positive_int(
+        os.getenv("DAILY_QUOTA_REPO_REVIEWS", "3"),
+        default=3,
+    )
+    daily_gemini_call_budget: int = _parse_positive_int(
+        os.getenv("DAILY_GEMINI_CALL_BUDGET", "200"),
+        default=200,
+    )
+    # Concurrency limits
+    max_concurrent_reviews_per_user: int = _parse_positive_int(
+        os.getenv("MAX_CONCURRENT_REVIEWS_PER_USER", "2"),
+        default=2,
+    )
+    max_concurrent_reviews_global: int = _parse_positive_int(
+        os.getenv("MAX_CONCURRENT_REVIEWS_GLOBAL", "6"),
+        default=6,
+    )
+    review_lease_ttl_seconds: int = _parse_positive_int(
+        os.getenv("REVIEW_LEASE_TTL_SECONDS", "180"),
+        default=180,
     )
 
 
