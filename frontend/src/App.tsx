@@ -22,6 +22,7 @@ import type {
   RepositoryTreeResponse,
 } from './types/github'
 import type { RepositoryReviewResponse, ReviewResponse } from './types/review'
+import { toReviewErrorState, type ReviewErrorState } from './utils/reviewErrors'
 
 const HEALTH_POLL_INTERVAL_MS = 30_000
 
@@ -53,11 +54,11 @@ function DashboardContent() {
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null)
 
   const [reviewLoading, setReviewLoading] = useState(false)
-  const [reviewError, setReviewError] = useState<string | null>(null)
+  const [reviewError, setReviewError] = useState<ReviewErrorState | null>(null)
   const [reviewResult, setReviewResult] = useState<ReviewResponse | null>(null)
 
   const [repoReviewLoading, setRepoReviewLoading] = useState(false)
-  const [repoReviewError, setRepoReviewError] = useState<string | null>(null)
+  const [repoReviewError, setRepoReviewError] = useState<ReviewErrorState | null>(null)
   const [repoReviewResult, setRepoReviewResult] =
     useState<RepositoryReviewResponse | null>(null)
 
@@ -233,7 +234,12 @@ function DashboardContent() {
     }
 
     if (!csrfToken) {
-      setReviewError('Please sign in with GitHub before running a review.')
+      setReviewError({
+        id: ++activeReviewRequestRef.current,
+        status: 401,
+        code: 'missing_csrf_token',
+        message: 'Please sign in with GitHub before running a review.',
+      })
       return
     }
 
@@ -246,7 +252,6 @@ function DashboardContent() {
 
     setReviewLoading(true)
     setReviewError(null)
-    setReviewResult(null)
     setHighlightedLine(null)
 
     try {
@@ -271,9 +276,7 @@ function DashboardContent() {
       ) {
         clearAuthState()
       }
-      setReviewError(
-        err instanceof Error ? err.message : 'Unable to complete code review.',
-      )
+      setReviewError(toReviewErrorState(err, requestId))
     } finally {
       if (activeReviewRequestRef.current === requestId) {
         setReviewLoading(false)
@@ -287,7 +290,12 @@ function DashboardContent() {
   const handleReviewRepository = useCallback(async () => {
     if (!repository) return
     if (!csrfToken) {
-      setRepoReviewError('Please sign in with GitHub before running a review.')
+      setRepoReviewError({
+        id: ++activeRepoReviewRequestRef.current,
+        status: 401,
+        code: 'missing_csrf_token',
+        message: 'Please sign in with GitHub before running a review.',
+      })
       return
     }
 
@@ -300,7 +308,6 @@ function DashboardContent() {
 
     setRepoReviewLoading(true)
     setRepoReviewError(null)
-    setRepoReviewResult(null)
 
     try {
       const result = await reviewRepository(
@@ -323,9 +330,7 @@ function DashboardContent() {
       ) {
         clearAuthState()
       }
-      setRepoReviewError(
-        err instanceof Error ? err.message : 'Unable to complete repository review.',
-      )
+      setRepoReviewError(toReviewErrorState(err, requestId))
     } finally {
       if (activeRepoReviewRequestRef.current === requestId) {
         setRepoReviewLoading(false)
@@ -451,6 +456,7 @@ function DashboardContent() {
               onOpenFindingLocation={(filePath, line) =>
                 void handleSelectFile(filePath, line)
               }
+              onRetry={() => void handleReviewRepository()}
             />
 
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
@@ -479,6 +485,7 @@ function DashboardContent() {
               error={reviewError}
               filePath={selectedPath}
               onJumpToLine={(line) => setHighlightedLine(line)}
+              onRetry={() => void handleReviewFile()}
             />
           </>
         )}

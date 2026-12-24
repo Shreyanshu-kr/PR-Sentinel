@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
 import {
-  AlertCircle,
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
@@ -14,16 +13,19 @@ import type {
   ReviewFinding,
   SeverityLevel,
 } from '../../types/review'
+import type { ReviewErrorState } from '../../utils/reviewErrors'
 import FindingCard from './FindingCard'
+import ReviewErrorAlert from './ReviewErrorAlert'
 import ReviewFilters, { type ReviewFilterState } from './ReviewFilters'
 import ScannerStatus from './ScannerStatus'
 
 interface RepositoryReviewDashboardProps {
   review: RepositoryReviewResponse | null
   loading: boolean
-  error: string | null
+  error: ReviewErrorState | null
   repoFullName: string
   onOpenFindingLocation?: (filePath: string, lineNumber: number | null) => void
+  onRetry?: () => void
 }
 
 const DEFAULT_FILTERS: ReviewFilterState = {
@@ -46,6 +48,7 @@ export default function RepositoryReviewDashboard({
   error,
   repoFullName,
   onOpenFindingLocation,
+  onRetry,
 }: RepositoryReviewDashboardProps) {
   const [filters, setFilters] = useState<ReviewFilterState>(DEFAULT_FILTERS)
   const [showSkipped, setShowSkipped] = useState(false)
@@ -133,19 +136,17 @@ export default function RepositoryReviewDashboard({
           </p>
           <p className="mt-1 font-mono text-xs text-slate-500">{repoFullName}</p>
         </div>
-      ) : error ? (
-        <div
-          role="alert"
-          className="flex items-start gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200"
-        >
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
-          <div>
-            <p className="font-semibold">Repository review failed</p>
-            <p className="mt-1 text-xs text-rose-200/90">{error}</p>
-          </div>
-        </div>
-      ) : review ? (
+      ) : (
         <>
+          {error && (
+            <ReviewErrorAlert
+              error={error}
+              onRetry={onRetry}
+              headingPrefix="Repository review"
+            />
+          )}
+          {review && (
+            <>
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
             <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="text-base font-semibold text-slate-100">
@@ -395,8 +396,10 @@ export default function RepositoryReviewDashboard({
               ))}
             </div>
           )}
+            </>
+          )}
         </>
-      ) : null}
+      )}
     </section>
   )
 }
