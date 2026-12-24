@@ -107,7 +107,64 @@ export function isValidReviewResponse(value: unknown): value is ReviewResponse {
   )
 }
 
-function getFriendlyHttpMessage(status: number, detail?: string): string {
+function parseRetryAfterSeconds(value: string | null): number | undefined {
+  if (!value) return undefined
+  const trimmed = value.trim()
+  if (!/^\d+$/.test(trimmed)) return undefined
+  const parsed = Number.parseInt(trimmed, 10)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
+const KNOWN_429_ERROR_CODES = new Set([
+  'rate_limit_exceeded',
+  'daily_quota_exceeded',
+  'concurrency_limit_exceeded',
+  'gemini_daily_budget_exceeded',
+])
+
+function getFriendly429Message(
+  code: string | undefined,
+  retryAfterSeconds: number | undefined,
+  detail?: string,
+): string {
+  const retrySuffix = retryAfterSeconds ? ` Try again in ${retryAfterSeconds}s.` : ''
+  if (detail) {
+    return retryAfterSeconds && !detail.includes(String(retryAfterSeconds))
+      ? `${detail}${retrySuffix}`
+      : detail
+  }
+  switch (code) {
+    case 'rate_limit_exceeded':
+      return `Review rate limit exceeded.${retrySuffix || ' Please wait and try again.'}`
+    case 'daily_quota_exceeded':
+      return `Daily review quota exceeded.${retrySuffix || ' Please try again after UTC midnight.'}`
+    case 'concurrency_limit_exceeded':
+      return `Too many concurrent reviews right now.${retrySuffix || ' Please wait and try again.'}`
+    case 'gemini_daily_budget_exceeded':
+      return `Global daily AI review budget exceeded.${retrySuffix || ' Please try again after UTC midnight.'}`
+    default:
+      return `AI review rate limit or quota was exceeded.${retrySuffix || ' Please try again later.'}`
+  }
+}
+
+function getFriendlyHttpMessage(
+  status: number,
+  detail?: string,
+  code?: string,
+  retryAfterSeconds?: number,
+): string {
+  if (status === 429) {
+    return getFriendly429Message(code, retryAfterSeconds, detail)
+  }
+  if (status === 401) {
+    return 'Your session has expired. Please sign in with GitHub to run reviews.'
+  }
+  if (status === 403) {
+    return 'Security verification failed. Please refresh the page and try again.'
+  }
+  if (status === 503) {
+    return detail ?? 'The AI review service is temporarily unavailable. Please try again shortly.'
+  }
   if (detail) return detail
   switch (status) {
     case 400:
@@ -116,12 +173,8 @@ function getFriendlyHttpMessage(status: number, detail?: string): string {
       return 'This file exceeds the maximum size allowed for AI review.'
     case 422:
       return 'The review request was missing required fields.'
-    case 429:
-      return 'AI review rate limit or quota was exceeded. Please try again later.'
     case 502:
       return 'The AI review provider returned an invalid or failed response.'
-    case 503:
-      return 'The AI review service is unavailable or missing server configuration.'
     case 504:
       return 'The AI review request timed out. Please try again.'
     default:
@@ -129,17 +182,55 @@ function getFriendlyHttpMessage(status: number, detail?: string): string {
   }
 }
 
+async function buildReviewApiError(response: Response): Promise<ApiError> {
+  let detail: string | undefined
+  try {
+    const body = (await response.json()) as { detail?: unknown }
+    if (typeof body?.detail === 'string' && body.detail.trim()) {
+      detail = body.detail
+    }
+  } catch {
+    // Ignore non-JSON error bodies and use friendly fallback
+  }
+
+  const rawCode = response.headers.get('X-Error-Code')?.trim()
+  const code = rawCode && KNOWN_429_ERROR_CODES.has(rawCode) ? rawCode : rawCode || undefined
+  const retryAfterSeconds = parseRetryAfterSeconds(response.headers.get('Retry-After'))
+
+  return new ApiError(
+    getFriendlyHttpMessage(response.status, detail, code, retryAfterSeconds),
+    response.status,
+    { code, retryAfterSeconds },
+  )
+}
+
+function requireCsrfToken(csrfToken: string | null | undefined): string {
+  const cleaned = typeof csrfToken === 'string' ? csrfToken.trim() : ''
+  if (!cleaned) {
+    throw new ApiError(
+      'Please sign in with GitHub before running a review.',
+      401,
+      { code: 'missing_csrf_token' },
+    )
+  }
+  return cleaned
+}
+
 export async function reviewSourceFile(
   request: ReviewRequest,
+  csrfToken: string,
   signal?: AbortSignal,
 ): Promise<ReviewResponse> {
+  const token = requireCsrfToken(csrfToken)
   let response: Response
   try {
     response = await fetch(`${API_BASE_URL}/api/review/file`, {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        'X-CSRF-Token': token,
       },
       body: JSON.stringify(request),
       signal,
@@ -155,16 +246,7 @@ export async function reviewSourceFile(
   }
 
   if (!response.ok) {
-    let detail: string | undefined
-    try {
-      const body = (await response.json()) as { detail?: unknown }
-      if (typeof body?.detail === 'string' && body.detail.trim()) {
-        detail = body.detail
-      }
-    } catch {
-      // Ignore non-JSON error bodies and use friendly fallback
-    }
-    throw new ApiError(getFriendlyHttpMessage(response.status, detail), response.status)
+    throw await buildReviewApiError(response)
   }
 
   let data: unknown
@@ -244,15 +326,19 @@ export function isValidRepositoryReviewResponse(
 
 export async function reviewRepository(
   request: RepositoryReviewRequest,
+  csrfToken: string,
   signal?: AbortSignal,
 ): Promise<RepositoryReviewResponse> {
+  const token = requireCsrfToken(csrfToken)
   let response: Response
   try {
     response = await fetch(`${API_BASE_URL}/api/review/repository`, {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        'X-CSRF-Token': token,
       },
       body: JSON.stringify(request),
       signal,
@@ -268,16 +354,7 @@ export async function reviewRepository(
   }
 
   if (!response.ok) {
-    let detail: string | undefined
-    try {
-      const body = (await response.json()) as { detail?: unknown }
-      if (typeof body?.detail === 'string' && body.detail.trim()) {
-        detail = body.detail
-      }
-    } catch {
-      // Use friendly fallback
-    }
-    throw new ApiError(getFriendlyHttpMessage(response.status, detail), response.status)
+    throw await buildReviewApiError(response)
   }
 
   let data: unknown

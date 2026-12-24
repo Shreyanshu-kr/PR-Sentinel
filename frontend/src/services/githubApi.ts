@@ -7,13 +7,22 @@ import type {
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
+export interface ApiErrorOptions {
+  code?: string
+  retryAfterSeconds?: number
+}
+
 export class ApiError extends Error {
   status: number
+  code?: string
+  retryAfterSeconds?: number
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, options?: ApiErrorOptions) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = options?.code
+    this.retryAfterSeconds = options?.retryAfterSeconds
   }
 }
 
