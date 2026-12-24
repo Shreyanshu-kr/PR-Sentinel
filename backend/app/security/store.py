@@ -1,6 +1,8 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Optional
+from typing import Literal, Optional
+
+BudgetReservationStatus = Literal["RESERVED", "SETTLED", "REFUNDED"]
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,29 @@ class LeaseResult:
     lease_id: Optional[str]
     active_count: int
     limit: int
+
+
+@dataclass(frozen=True)
+class BudgetReservationRecord:
+    """Server-side tracking record for a single outbound Gemini budget unit."""
+
+    reservation_id: str
+    key: str
+    day_bucket: str
+    status: BudgetReservationStatus
+    expires_at: float
+
+
+@dataclass(frozen=True)
+class BudgetReservationResult:
+    """Outcome of attempting to reserve one unit of the global Gemini daily budget."""
+
+    allowed: bool
+    reservation: Optional[BudgetReservationRecord]
+    used: int
+    limit: int
+    retry_after_seconds: int
+    day_bucket: str
 
 
 class SecurityStore(ABC):
@@ -120,4 +145,33 @@ class SecurityStore(ABC):
 
         The unguessable lease_id serves as the ownership capability; callers
         cannot release another request's lease without matching it.
+        """
+
+    @abstractmethod
+    def reserve_gemini_budget(
+        self,
+        key: str,
+        limit: int,
+        reservation_id: Optional[str] = None,
+    ) -> BudgetReservationResult:
+        """Atomically reserve one unit from the UTC daily Gemini call budget.
+
+        Duplicate reservation IDs are rejected without incrementing usage twice.
+        Designed for atomic single-script execution in a future Redis backend.
+        """
+
+    @abstractmethod
+    def settle_gemini_budget(self, reservation_id: str) -> bool:
+        """Mark a RESERVED Gemini budget reservation as SETTLED (idempotent).
+
+        Returns True only when transitioning RESERVED -> SETTLED.
+        """
+
+    @abstractmethod
+    def refund_gemini_budget(self, reservation_id: str) -> bool:
+        """Refund a RESERVED Gemini budget reservation exactly once.
+
+        Never refunds a SETTLED or already-REFUNDED reservation, and never
+        decrements the current day's budget for a reservation from a prior UTC day.
+        Returns True only when transitioning RESERVED -> REFUNDED.
         """

@@ -489,6 +489,9 @@ class TestAuthRoutesAndProductionGuard(unittest.TestCase):
             def acquire_concurrency_lease(self, key, limit, ttl_seconds): raise NotImplementedError
             def renew_concurrency_lease(self, key, lease_id, ttl_seconds): return False
             def release_concurrency_lease(self, key, lease_id): pass
+            def reserve_gemini_budget(self, key, limit, reservation_id=None): raise NotImplementedError
+            def settle_gemini_budget(self, reservation_id): return False
+            def refund_gemini_budget(self, reservation_id): return False
 
         prod_no_opt_in = replace(
             settings,

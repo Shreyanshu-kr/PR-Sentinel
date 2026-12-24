@@ -10,6 +10,7 @@ from app.security.dependencies import (
     validate_request_origin,
     verify_csrf_token,
 )
+from app.security.rate_limiter import enforce_auth_rate_limit
 from app.security.store import SecurityStore
 from app.services.auth_service import (
     AuthConfigError,
@@ -25,7 +26,11 @@ from app.services.auth_service import (
 OAUTH_STATE_COOKIE_NAME = "pr_sentinel_oauth_state"
 OAUTH_STATE_COOKIE_PATH = "/api/auth/callback"
 
-router = APIRouter(prefix="/auth", tags=["Authentication"])
+router = APIRouter(
+    prefix="/auth",
+    tags=["Authentication"],
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
 
 
 def _clear_oauth_state_cookie(response: Response) -> None:

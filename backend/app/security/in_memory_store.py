@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from app.security.store import (
+    BudgetReservationRecord,
+    BudgetReservationResult,
     LeaseResult,
     OAuthStateRecord,
     RateLimitResult,
@@ -39,6 +41,8 @@ class InMemorySecurityStore(SecurityStore):
         self._rate_limits: dict[str, tuple[float, int]] = {}
         # f"{utc_day}:{key}" -> (reset_epoch, count)
         self._daily_quotas: dict[str, tuple[float, int]] = {}
+        # reservation_id -> BudgetReservationRecord (same-day records kept for idempotency)
+        self._budget_reservations: dict[str, BudgetReservationRecord] = {}
         # key -> {lease_id: expires_at_epoch}
         self._leases: dict[str, dict[str, float]] = {}
 
@@ -284,6 +288,121 @@ class InMemorySecurityStore(SecurityStore):
             active.pop(lease_id, None)
             if not active:
                 self._leases.pop(key, None)
+
+    def _prune_stale_budget_entries(self, now: float) -> None:
+        stale_quotas = [k for k, (exp, _) in self._daily_quotas.items() if exp <= now]
+        for stale_key in stale_quotas:
+            del self._daily_quotas[stale_key]
+        stale_reservations = [
+            rid
+            for rid, rec in self._budget_reservations.items()
+            if rec.expires_at <= now
+        ]
+        for rid in stale_reservations:
+            del self._budget_reservations[rid]
+
+    def reserve_gemini_budget(
+        self,
+        key: str,
+        limit: int,
+        reservation_id: Optional[str] = None,
+    ) -> BudgetReservationResult:
+        if limit <= 0:
+            raise ValueError("limit must be positive")
+        rid = reservation_id if reservation_id is not None else secrets.token_urlsafe(24)
+        if not rid or not rid.strip():
+            raise ValueError("reservation_id must be non-empty")
+        with self._lock:
+            now = self._now()
+            day_str, reset_epoch = self._utc_day_bucket(now)
+            self._prune_stale_budget_entries(now)
+
+            bucket_key = f"{day_str}:{key}"
+            _, current = self._daily_quotas.get(bucket_key, (reset_epoch, 0))
+
+            # Reject duplicate reservation IDs without incrementing usage twice
+            if rid in self._budget_reservations:
+                return BudgetReservationResult(
+                    allowed=False,
+                    reservation=None,
+                    used=current,
+                    limit=limit,
+                    retry_after_seconds=0,
+                    day_bucket=day_str,
+                )
+
+            if current + 1 > limit:
+                retry_after = max(1, math.ceil(reset_epoch - now))
+                return BudgetReservationResult(
+                    allowed=False,
+                    reservation=None,
+                    used=current,
+                    limit=limit,
+                    retry_after_seconds=retry_after,
+                    day_bucket=day_str,
+                )
+
+            new_count = current + 1
+            self._daily_quotas[bucket_key] = (reset_epoch, new_count)
+            record = BudgetReservationRecord(
+                reservation_id=rid,
+                key=key,
+                day_bucket=day_str,
+                status="RESERVED",
+                expires_at=reset_epoch,
+            )
+            self._budget_reservations[rid] = record
+            return BudgetReservationResult(
+                allowed=True,
+                reservation=record,
+                used=new_count,
+                limit=limit,
+                retry_after_seconds=0,
+                day_bucket=day_str,
+            )
+
+    def settle_gemini_budget(self, reservation_id: str) -> bool:
+        with self._lock:
+            rec = self._budget_reservations.get(reservation_id)
+            if rec is None or rec.status != "RESERVED":
+                return False
+            self._budget_reservations[reservation_id] = BudgetReservationRecord(
+                reservation_id=rec.reservation_id,
+                key=rec.key,
+                day_bucket=rec.day_bucket,
+                status="SETTLED",
+                expires_at=rec.expires_at,
+            )
+            return True
+
+    def refund_gemini_budget(self, reservation_id: str) -> bool:
+        with self._lock:
+            rec = self._budget_reservations.get(reservation_id)
+            if rec is None or rec.status != "RESERVED":
+                return False
+
+            now = self._now()
+            current_day, _ = self._utc_day_bucket(now)
+
+            # Always mark REFUNDED so duplicate refunds are impossible
+            self._budget_reservations[reservation_id] = BudgetReservationRecord(
+                reservation_id=rec.reservation_id,
+                key=rec.key,
+                day_bucket=rec.day_bucket,
+                status="REFUNDED",
+                expires_at=rec.expires_at,
+            )
+
+            # Never decrement the current day's budget for a prior UTC day reservation
+            if rec.day_bucket != current_day:
+                return False
+
+            bucket_key = f"{rec.day_bucket}:{rec.key}"
+            entry = self._daily_quotas.get(bucket_key)
+            if entry is not None:
+                exp, count = entry
+                self._daily_quotas[bucket_key] = (exp, max(0, count - 1))
+            return True
 
 
 @contextmanager

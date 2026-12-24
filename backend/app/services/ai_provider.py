@@ -21,6 +21,18 @@ class AIProviderRateLimitError(ReviewServiceError):
     """Raised when the AI provider rate limit or quota is exceeded."""
 
 
+class GeminiBudgetExceeded(AIProviderRateLimitError):
+    """Raised when the global daily outbound Gemini API call budget is exhausted."""
+
+    def __init__(self, message: str, retry_after_seconds: int) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
+
+
+class ReviewLeaseLostError(ReviewServiceError):
+    """Raised when an active review loses its concurrency lease ownership."""
+
+
 class AIProviderModelUnavailableError(ReviewServiceError):
     """Raised when the configured AI model is unavailable or not found."""
 
