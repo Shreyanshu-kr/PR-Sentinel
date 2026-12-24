@@ -175,6 +175,13 @@ const cleanReview: ReviewResponse = {
   },
 }
 
+const mockAuthUser = {
+  user_id: '101',
+  username: 'alice',
+  avatar_url: 'https://avatars.githubusercontent.com/u/101',
+  csrf_token: 'csrf-alice-token',
+}
+
 afterEach(() => {
   vi.restoreAllMocks()
 })
@@ -194,6 +201,7 @@ describe('AI Code Review Dashboard', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = String(input)
       if (url.includes('/api/health')) return Promise.resolve(jsonResponse(mockHealth))
+      if (url.includes('/api/auth/me')) return Promise.resolve(jsonResponse(mockAuthUser))
       if (url.includes('/api/github/repository')) return Promise.resolve(jsonResponse(mockRepo))
       if (url.includes('/api/github/tree')) return Promise.resolve(jsonResponse(mockTree))
       if (url.includes('path=logo.png')) return Promise.resolve(jsonResponse(binaryFile))
@@ -224,14 +232,17 @@ describe('AI Code Review Dashboard', () => {
 
   it('sends correct payload, renders findings, expands details, and filters results', async () => {
     let capturedBody: Record<string, unknown> | null = null
+    let capturedInit: RequestInit | undefined
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = String(input)
       if (url.includes('/api/health')) return Promise.resolve(jsonResponse(mockHealth))
+      if (url.includes('/api/auth/me')) return Promise.resolve(jsonResponse(mockAuthUser))
       if (url.includes('/api/github/repository')) return Promise.resolve(jsonResponse(mockRepo))
       if (url.includes('/api/github/tree')) return Promise.resolve(jsonResponse(mockTree))
       if (url.includes('path=app.py')) return Promise.resolve(jsonResponse(appFile))
       if (url.includes('/api/review/file')) {
+        capturedInit = init
         capturedBody = JSON.parse(String(init?.body ?? '{}'))
         return Promise.resolve(jsonResponse(mockReview))
       }
@@ -240,12 +251,17 @@ describe('AI Code Review Dashboard', () => {
 
     const user = userEvent.setup()
     await openDemoRepo(user)
+    await screen.findByText('alice')
     await user.click(screen.getByRole('button', { name: 'app.py' }))
     await user.click(await screen.findByRole('button', { name: /review this file/i }))
 
     expect(
       await screen.findByText('Detected command injection and minor code-quality issues.'),
     ).toBeInTheDocument()
+    expect(capturedInit?.credentials).toBe('include')
+    expect(capturedInit?.headers).toEqual(
+      expect.objectContaining({ 'X-CSRF-Token': 'csrf-alice-token' }),
+    )
     expect(capturedBody).toEqual({
       source_code: appFile.content,
       file_path: 'app.py',
@@ -308,6 +324,7 @@ describe('AI Code Review Dashboard', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = String(input)
       if (url.includes('/api/health')) return Promise.resolve(jsonResponse(mockHealth))
+      if (url.includes('/api/auth/me')) return Promise.resolve(jsonResponse(mockAuthUser))
       if (url.includes('/api/github/repository')) return Promise.resolve(jsonResponse(mockRepo))
       if (url.includes('/api/github/tree')) return Promise.resolve(jsonResponse(mockTree))
       if (url.includes('path=app.py')) return Promise.resolve(jsonResponse(appFile))
@@ -325,6 +342,7 @@ describe('AI Code Review Dashboard', () => {
 
     const user = userEvent.setup()
     await openDemoRepo(user)
+    await screen.findByText('alice')
 
     // Start slow review on app.py
     await user.click(screen.getByRole('button', { name: 'app.py' }))
@@ -359,5 +377,36 @@ describe('AI Code Review Dashboard', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Gemini API rate limit exceeded.',
     )
+  })
+
+  it('clears auth state and shows sign-in prompt when review returns 401', async () => {
+    let reviewCalls = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.includes('/api/health')) return Promise.resolve(jsonResponse(mockHealth))
+      if (url.includes('/api/auth/me')) return Promise.resolve(jsonResponse(mockAuthUser))
+      if (url.includes('/api/github/repository')) return Promise.resolve(jsonResponse(mockRepo))
+      if (url.includes('/api/github/tree')) return Promise.resolve(jsonResponse(mockTree))
+      if (url.includes('path=app.py')) return Promise.resolve(jsonResponse(appFile))
+      if (url.includes('/api/review/file')) {
+        reviewCalls += 1
+        return Promise.resolve(jsonResponse({ detail: 'Authentication required.' }, 401))
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`))
+    })
+
+    const user = userEvent.setup()
+    await openDemoRepo(user)
+    await screen.findByText('alice')
+
+    await user.click(screen.getByRole('button', { name: 'app.py' }))
+    await user.click(await screen.findByRole('button', { name: /review this file/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/session has expired/i)
+    expect(
+      await screen.findByRole('button', { name: /sign in with github/i }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('alice')).not.toBeInTheDocument()
+    expect(reviewCalls).toBe(1)
   })
 })

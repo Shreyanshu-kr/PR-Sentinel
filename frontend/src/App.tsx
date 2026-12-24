@@ -7,8 +7,9 @@ import RepositoryInput from './components/github/RepositoryInput'
 import RepositoryOverview from './components/github/RepositoryOverview'
 import RepositoryReviewDashboard from './components/review/RepositoryReviewDashboard'
 import ReviewDashboard from './components/review/ReviewDashboard'
-import { AuthProvider } from './context/AuthContext'
+import { AuthProvider, useAuth } from './context/AuthContext'
 import {
+  ApiError,
   fetchHealth,
   fetchRepository,
   fetchRepositoryFile,
@@ -25,6 +26,15 @@ import type { RepositoryReviewResponse, ReviewResponse } from './types/review'
 const HEALTH_POLL_INTERVAL_MS = 30_000
 
 export default function App() {
+  return (
+    <AuthProvider>
+      <DashboardContent />
+    </AuthProvider>
+  )
+}
+
+function DashboardContent() {
+  const { csrfToken, clearAuthState } = useAuth()
   const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'offline'>(
     'checking',
   )
@@ -222,6 +232,11 @@ export default function App() {
       return
     }
 
+    if (!csrfToken) {
+      setReviewError('Please sign in with GitHub before running a review.')
+      return
+    }
+
     const requestId = ++activeReviewRequestRef.current
     if (reviewAbortRef.current) {
       reviewAbortRef.current.abort()
@@ -241,6 +256,7 @@ export default function App() {
           file_path: fileContent.path,
           language: fileContent.language !== 'text' ? fileContent.language : undefined,
         },
+        csrfToken,
         controller.signal,
       )
       if (activeReviewRequestRef.current !== requestId) return
@@ -248,6 +264,13 @@ export default function App() {
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return
       if (activeReviewRequestRef.current !== requestId) return
+      if (
+        err instanceof ApiError &&
+        err.status === 401 &&
+        err.code !== 'missing_csrf_token'
+      ) {
+        clearAuthState()
+      }
       setReviewError(
         err instanceof Error ? err.message : 'Unable to complete code review.',
       )
@@ -259,10 +282,14 @@ export default function App() {
         }
       }
     }
-  }, [fileContent])
+  }, [fileContent, csrfToken, clearAuthState])
 
   const handleReviewRepository = useCallback(async () => {
     if (!repository) return
+    if (!csrfToken) {
+      setRepoReviewError('Please sign in with GitHub before running a review.')
+      return
+    }
 
     const requestId = ++activeRepoReviewRequestRef.current
     if (repoReviewAbortRef.current) {
@@ -281,6 +308,7 @@ export default function App() {
           url: repository.html_url,
           branch: repository.default_branch,
         },
+        csrfToken,
         controller.signal,
       )
       if (activeRepoReviewRequestRef.current !== requestId) return
@@ -288,6 +316,13 @@ export default function App() {
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return
       if (activeRepoReviewRequestRef.current !== requestId) return
+      if (
+        err instanceof ApiError &&
+        err.status === 401 &&
+        err.code !== 'missing_csrf_token'
+      ) {
+        clearAuthState()
+      }
       setRepoReviewError(
         err instanceof Error ? err.message : 'Unable to complete repository review.',
       )
@@ -299,11 +334,10 @@ export default function App() {
         }
       }
     }
-  }, [repository])
+  }, [repository, csrfToken, clearAuthState])
 
   return (
-    <AuthProvider>
-      <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="min-h-screen bg-slate-950 text-slate-100">
         <header className="sticky top-0 z-10 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
             <div className="flex items-center gap-3">
@@ -450,6 +484,5 @@ export default function App() {
         )}
       </main>
     </div>
-    </AuthProvider>
   )
 }

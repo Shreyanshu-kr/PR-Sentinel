@@ -141,6 +141,13 @@ const mockRepoReview: RepositoryReviewResponse = {
   },
 }
 
+const mockAuthUser = {
+  user_id: '101',
+  username: 'alice',
+  avatar_url: 'https://avatars.githubusercontent.com/u/101',
+  csrf_token: 'csrf-alice-token',
+}
+
 afterEach(() => {
   vi.restoreAllMocks()
 })
@@ -162,12 +169,15 @@ describe('Full Repository Review Dashboard', () => {
 
   it('runs explicit repository review, displays grouped findings, warnings, skipped files, and filters', async () => {
     let capturedBody: Record<string, unknown> | null = null
+    let capturedInit: RequestInit | undefined
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = String(input)
       if (url.includes('/api/health')) return Promise.resolve(jsonResponse(mockHealth))
+      if (url.includes('/api/auth/me')) return Promise.resolve(jsonResponse(mockAuthUser))
       if (url.includes('/api/github/repository')) return Promise.resolve(jsonResponse(mockRepo))
       if (url.includes('/api/github/tree')) return Promise.resolve(jsonResponse(mockTree))
       if (url.includes('/api/review/repository')) {
+        capturedInit = init
         capturedBody = JSON.parse(String(init?.body ?? '{}'))
         return Promise.resolve(jsonResponse(mockRepoReview))
       }
@@ -176,6 +186,7 @@ describe('Full Repository Review Dashboard', () => {
 
     const user = userEvent.setup()
     render(<App />)
+    await screen.findByText('alice')
 
     await user.type(
       screen.getByLabelText('GitHub repository URL'),
@@ -197,6 +208,10 @@ describe('Full Repository Review Dashboard', () => {
     await user.click(repoBtn)
 
     const report = await screen.findByLabelText('Repository Review Report')
+    expect(capturedInit?.credentials).toBe('include')
+    expect(capturedInit?.headers).toEqual(
+      expect.objectContaining({ 'X-CSRF-Token': 'csrf-alice-token' }),
+    )
     expect(capturedBody).toEqual({
       url: 'https://github.com/acme/demo',
       branch: 'main',
@@ -227,6 +242,7 @@ describe('Full Repository Review Dashboard', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = String(input)
       if (url.includes('/api/health')) return Promise.resolve(jsonResponse(mockHealth))
+      if (url.includes('/api/auth/me')) return Promise.resolve(jsonResponse(mockAuthUser))
       if (url.includes('/api/github/repository')) return Promise.resolve(jsonResponse(mockRepo))
       if (url.includes('/api/github/tree')) return Promise.resolve(jsonResponse(mockTree))
       if (url.includes('/api/review/repository')) {
@@ -239,6 +255,7 @@ describe('Full Repository Review Dashboard', () => {
 
     const user = userEvent.setup()
     render(<App />)
+    await screen.findByText('alice')
 
     await user.type(
       screen.getByLabelText('GitHub repository URL'),
@@ -272,6 +289,7 @@ describe('Full Repository Review Dashboard', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = String(input)
       if (url.includes('/api/health')) return Promise.resolve(jsonResponse(mockHealth))
+      if (url.includes('/api/auth/me')) return Promise.resolve(jsonResponse(mockAuthUser))
       if (url.includes('/api/github/repository')) return Promise.resolve(jsonResponse(mockRepo))
       if (url.includes('/api/github/tree')) return Promise.resolve(jsonResponse(mockTree))
       if (url.includes('/api/review/repository')) {
@@ -282,6 +300,7 @@ describe('Full Repository Review Dashboard', () => {
 
     const user = userEvent.setup()
     render(<App />)
+    await screen.findByText('alice')
 
     await user.type(
       screen.getByLabelText('GitHub repository URL'),
