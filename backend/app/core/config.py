@@ -134,8 +134,23 @@ class Settings:
         os.getenv("OAUTH_STATE_TTL_SECONDS", "600"),
         default=600,
     )
-    # Optional Redis URL for future multi-worker production SecurityStore
+    # Optional Redis settings for multi-worker production SecurityStore
     redis_url: str | None = os.getenv("REDIS_URL") or None
+    redis_key_prefix: str = (
+        os.getenv("REDIS_KEY_PREFIX", "pr_sentinel").strip() or "pr_sentinel"
+    )
+    redis_socket_timeout: float = _parse_positive_float(
+        os.getenv("REDIS_SOCKET_TIMEOUT", "2.0"),
+        default=2.0,
+    )
+    redis_connect_timeout: float = _parse_positive_float(
+        os.getenv("REDIS_CONNECT_TIMEOUT", "2.0"),
+        default=2.0,
+    )
+    redis_max_connections: int = _parse_positive_int(
+        os.getenv("REDIS_MAX_CONNECTIONS", "20"),
+        default=20,
+    )
     # Explicit opt-in ONLY for single-worker production using InMemorySecurityStore.
     # This flag does NOT detect or enforce the actual worker process count.
     allow_in_memory_store_in_production: bool = field(
