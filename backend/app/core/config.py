@@ -1,3 +1,4 @@
+import ipaddress
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -206,7 +207,6 @@ class Settings:
 
 settings = Settings()
 
-_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _PLACEHOLDER_VALUES = {
     "changeme",
     "change-me",
@@ -239,12 +239,25 @@ def _is_placeholder_secret(value: str) -> bool:
     return False
 
 
+def _is_loopback_or_unspecified_host(hostname: str) -> bool:
+    host = hostname.strip().lower().rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped.is_loopback or ip.ipv4_mapped.is_unspecified
+    return ip.is_loopback or ip.is_unspecified
+
+
 def _validate_production_https_url(
     raw: str,
     var_name: str,
     *,
     require_origin_only: bool = False,
-    required_path_suffix: str | None = None,
+    exact_path: str | None = None,
 ) -> None:
     cleaned = raw.strip()
     if not cleaned or "*" in cleaned or any(ch.isspace() for ch in cleaned):
@@ -258,8 +271,10 @@ def _validate_production_https_url(
         raise ValueError(f"{var_name} must use HTTPS in production.")
     if not parsed.hostname:
         raise ValueError(f"{var_name} must include a hostname in production.")
-    if parsed.hostname.lower() in _LOOPBACK_HOSTS:
-        raise ValueError(f"{var_name} must not point to localhost or loopback in production.")
+    if _is_loopback_or_unspecified_host(parsed.hostname):
+        raise ValueError(
+            f"{var_name} must not point to localhost, loopback, or unspecified addresses in production."
+        )
     if parsed.username is not None or parsed.password is not None:
         raise ValueError(f"{var_name} must not contain credentials in production.")
     if port is not None and not (1 <= port <= 65535):
@@ -268,9 +283,9 @@ def _validate_production_https_url(
         raise ValueError(f"{var_name} must not include query parameters or fragments in production.")
     if require_origin_only and parsed.path not in {"", "/"}:
         raise ValueError(f"{var_name} must be an origin without a path in production.")
-    if required_path_suffix and not parsed.path.endswith(required_path_suffix):
+    if exact_path is not None and parsed.path != exact_path:
         raise ValueError(
-            f"{var_name} must end with '{required_path_suffix}' in production."
+            f"{var_name} must use exact path '{exact_path}' in production."
         )
 
 
@@ -300,7 +315,7 @@ def validate_production_settings(app_settings: Settings) -> None:
     _validate_production_https_url(
         app_settings.github_oauth_redirect_uri,
         "GITHUB_OAUTH_REDIRECT_URI",
-        required_path_suffix="/api/auth/callback",
+        exact_path="/api/auth/callback",
     )
 
     if not app_settings.session_cookie_secure:

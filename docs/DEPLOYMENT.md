@@ -29,7 +29,7 @@ Configure these in your hosting platform's secret manager (never commit `.env` f
 | `FRONTEND_APP_URL` | `https://app.example.com` | Explicit `https://` URL; no localhost/loopback, no query/fragment |
 | `GITHUB_OAUTH_CLIENT_ID` | *(from GitHub OAuth App)* | Non-empty; placeholder values rejected |
 | `GITHUB_OAUTH_CLIENT_SECRET` | *(secret manager)* | Non-empty; placeholder values rejected |
-| `GITHUB_OAUTH_REDIRECT_URI` | `https://api.example.com/api/auth/callback` | Explicit `https://` URL ending in `/api/auth/callback`; no localhost/loopback |
+| `GITHUB_OAUTH_REDIRECT_URI` | `https://api.example.com/api/auth/callback` | Explicit `https://` URL with exact path `/api/auth/callback`; no localhost/loopback/unspecified IP |
 | `SESSION_COOKIE_SECURE` | `true` | Must be `true` in production |
 | `REDIS_URL` | `rediss://:<password>@<host>:6380/0` | Required unless `ALLOW_IN_MEMORY_STORE_IN_PRODUCTION=true` (single-worker only); must use `redis://` or `rediss://` |
 
@@ -151,6 +151,6 @@ Verify that:
 | `InMemorySecurityStore is not allowed in production...` | Set `REDIS_URL` (recommended) or `ALLOW_IN_MEMORY_STORE_IN_PRODUCTION=true` strictly for a single worker. |
 | `Unable to connect to the configured Redis service.` | Verify `REDIS_URL` scheme (`redis://`/`rediss://`), firewall rules, password, and TLS settings. |
 | `BACKEND_CORS_ORIGINS must use HTTPS in production.` | Use exact `https://` origin(s) with no trailing path or wildcard. |
-| `GITHUB_OAUTH_REDIRECT_URI must end with '/api/auth/callback'...` | Match your GitHub OAuth App callback URL exactly using `https://`. |
+| `GITHUB_OAUTH_REDIRECT_URI must use exact path '/api/auth/callback'...` | Match your GitHub OAuth App callback URL exactly using `https://`. |
 | `SESSION_COOKIE_SECURE must be true in production.` | Remove `SESSION_COOKIE_SECURE=false` or explicitly set `true`. |
 | `GITHUB_OAUTH_CLIENT_ID / SECRET must be set to a valid non-placeholder value...` | Replace empty or template values with real OAuth App credentials in your secret manager. |
