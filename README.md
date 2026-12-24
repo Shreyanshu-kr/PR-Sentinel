@@ -2,9 +2,9 @@
 
 **AI-Powered Code Review & Repository Intelligence Platform**
 
-> Current stage: **Phase 3.5 — Full Repository AI Code Review**  
-> Analyze public GitHub repositories, inspect individual source files, and run bounded repository-wide or single-file code reviews combining Bandit, local Semgrep rules, and Google Gemini AI.  
-> RAG, GitHub OAuth, and PostgreSQL will be added in later phases.
+> Current stage: **Phase 3.6.2 — API Security, Redis Store & Production Deployment Readiness**
+> Analyze public GitHub repositories, inspect individual source files, and run authenticated, rate-limited repository-wide or single-file code reviews combining Bandit, local Semgrep rules, and Google Gemini AI.
+> See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for provider-neutral production deployment instructions.
 
 ---
 
@@ -414,6 +414,8 @@ Returns `repository`, `branch`, `overall_status` (`passed`, `needs_attention`, o
 ---
 
 ## Production Startup & Deployment Notes
+
+For the complete provider-neutral production deployment checklist (environment validation, GitHub OAuth app setup, Redis/TLS, multi-worker rules, HTTPS/cookie requirements, smoke tests, and troubleshooting), see **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
 
 **Backend (do NOT use `--reload` in production):**
 ```powershell
