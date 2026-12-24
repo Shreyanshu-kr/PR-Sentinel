@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ShieldCheck, FileCode2, FolderGit2, ShieldAlert } from 'lucide-react'
+import AuthControls from './components/auth/AuthControls'
 import CodeViewer from './components/github/CodeViewer'
 import RepositoryExplorer from './components/github/RepositoryExplorer'
 import RepositoryInput from './components/github/RepositoryInput'
 import RepositoryOverview from './components/github/RepositoryOverview'
 import RepositoryReviewDashboard from './components/review/RepositoryReviewDashboard'
 import ReviewDashboard from './components/review/ReviewDashboard'
+import { AuthProvider } from './context/AuthContext'
 import {
   fetchHealth,
   fetchRepository,
@@ -300,51 +302,55 @@ export default function App() {
   }, [repository])
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="sticky top-0 z-10 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
-              <ShieldCheck className="h-5 w-5" />
+    <AuthProvider>
+      <div className="min-h-screen bg-slate-950 text-slate-100">
+        <header className="sticky top-0 z-10 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div>
+                <h1 className="text-base font-bold leading-none tracking-tight text-white">
+                  PR Sentinel
+                </h1>
+                <p className="mt-1 text-xs text-slate-400">
+                  Repository Intelligence &amp; Code Review · Phase 3.6
+                </p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-base font-bold leading-none tracking-tight text-white">
-                PR Sentinel
-              </h1>
-              <p className="mt-1 text-xs text-slate-400">
-                Repository Intelligence &amp; Code Review · Phase 3.6
-              </p>
-            </div>
-          </div>
 
-          <div
-            role="status"
-            aria-live="polite"
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
-              backendStatus === 'online'
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                : backendStatus === 'offline'
-                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-                  : 'border-slate-700 bg-slate-900 text-slate-400'
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                backendStatus === 'online'
-                  ? 'bg-emerald-400'
+            <div className="flex items-center gap-3">
+              <AuthControls />
+              <div
+                role="status"
+                aria-live="polite"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+                  backendStatus === 'online'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : backendStatus === 'offline'
+                      ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-400'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    backendStatus === 'online'
+                      ? 'bg-emerald-400'
+                      : backendStatus === 'offline'
+                        ? 'bg-rose-400'
+                        : 'bg-slate-400 animate-pulse'
+                  }`}
+                />
+                {backendStatus === 'online'
+                  ? 'API Online'
                   : backendStatus === 'offline'
-                    ? 'bg-rose-400'
-                    : 'bg-slate-400 animate-pulse'
-              }`}
-            />
-            {backendStatus === 'online'
-              ? 'API Online'
-              : backendStatus === 'offline'
-                ? 'API Offline'
-                : 'Connecting'}
+                    ? 'API Offline'
+                    : 'Connecting'}
+              </div>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
 
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
         <RepositoryInput
@@ -444,5 +450,6 @@ export default function App() {
         )}
       </main>
     </div>
+    </AuthProvider>
   )
 }

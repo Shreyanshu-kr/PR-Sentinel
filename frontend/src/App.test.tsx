@@ -98,7 +98,14 @@ afterEach(() => {
 
 describe('PR Sentinel Dashboard', () => {
   it('validates invalid GitHub repository URLs before calling the backend', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(mockHealth))
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.includes('/api/health')) return Promise.resolve(jsonResponse(mockHealth))
+      if (url.includes('/api/auth/me')) {
+        return Promise.resolve(jsonResponse({ detail: 'Authentication required.' }, 401))
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`))
+    })
     const user = userEvent.setup()
 
     render(<App />)
@@ -111,7 +118,10 @@ describe('PR Sentinel Dashboard', () => {
     expect(
       await screen.findByText(/only https urls are supported/i),
     ).toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledTimes(1) // Only /api/health
+    const githubCalls = fetchMock.mock.calls.filter(([input]) =>
+      String(input).includes('/api/github/'),
+    )
+    expect(githubCalls).toHaveLength(0)
   })
 
   it('shows loading state and renders repository metadata after analysis', async () => {
@@ -120,6 +130,9 @@ describe('PR Sentinel Dashboard', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = String(input)
       if (url.includes('/api/health')) return Promise.resolve(jsonResponse(mockHealth))
+      if (url.includes('/api/auth/me')) {
+        return Promise.resolve(jsonResponse({ detail: 'Authentication required.' }, 401))
+      }
       if (url.includes('/api/github/repository')) return repoDeferred.promise
       if (url.includes('/api/github/tree')) return Promise.resolve(jsonResponse(mockTree))
       return Promise.reject(new Error(`Unexpected URL: ${url}`))
@@ -155,6 +168,9 @@ describe('PR Sentinel Dashboard', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = String(input)
       if (url.includes('/api/health')) return Promise.reject(new Error('network down'))
+      if (url.includes('/api/auth/me')) {
+        return Promise.resolve(jsonResponse({ detail: 'Authentication required.' }, 401))
+      }
       if (url.includes('/api/github/repository')) {
         return Promise.resolve(jsonResponse({ detail: 'Repository not found.' }, 404))
       }
@@ -179,6 +195,9 @@ describe('PR Sentinel Dashboard', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = String(input)
       if (url.includes('/api/health')) return Promise.resolve(jsonResponse(mockHealth))
+      if (url.includes('/api/auth/me')) {
+        return Promise.resolve(jsonResponse({ detail: 'Authentication required.' }, 401))
+      }
       if (url.includes('/api/github/repository')) return Promise.resolve(jsonResponse(mockRepo))
       if (url.includes('/api/github/tree')) return Promise.resolve(jsonResponse(mockTree))
       if (url.includes('path=README.md')) return Promise.resolve(jsonResponse(fileB))
@@ -231,6 +250,9 @@ describe('PR Sentinel Dashboard', () => {
       if (url.includes('/api/health')) {
         healthCalls += 1
         return Promise.resolve(jsonResponse(mockHealth))
+      }
+      if (url.includes('/api/auth/me')) {
+        return Promise.resolve(jsonResponse({ detail: 'Authentication required.' }, 401))
       }
       return Promise.reject(new Error(`Unexpected URL: ${url}`))
     })
