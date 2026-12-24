@@ -295,6 +295,40 @@ class TestReviewAuthAndCsrfProtection(unittest.TestCase):
         allow_headers = (resp.headers.get("access-control-allow-headers") or "").lower()
         self.assertIn("x-csrf-token", allow_headers)
 
+    def test_cors_exposes_retry_after_and_error_code_for_allowed_origin(self) -> None:
+        self._set_user_a()
+        with patch("app.api.routes.review.review_file") as mock_file:
+            mock_file.return_value = {
+                "summary": "ok",
+                "overall_status": "passed",
+                "findings": [],
+                "static_analysis": None,
+            }
+            resp = self.client.post(
+                "/api/review/file",
+                json={"source_code": "x = 1", "file_path": "a.py"},
+                headers={"Origin": ALLOWED_ORIGIN, "X-CSRF-Token": self.user_a.csrf_token},
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.headers.get("access-control-allow-origin"), ALLOWED_ORIGIN)
+        self.assertEqual(resp.headers.get("access-control-allow-credentials"), "true")
+        exposed = {
+            h.strip().lower()
+            for h in (resp.headers.get("access-control-expose-headers") or "").split(",")
+            if h.strip()
+        }
+        self.assertIn("retry-after", exposed)
+        self.assertIn("x-error-code", exposed)
+
+        # Untrusted origin must not receive Access-Control-Allow-Origin
+        bad_resp = self.client.post(
+            "/api/review/file",
+            json={"source_code": "x = 1", "file_path": "a.py"},
+            headers={"Origin": "https://evil.example.com", "X-CSRF-Token": self.user_a.csrf_token},
+        )
+        self.assertEqual(bad_resp.status_code, 403)
+        self.assertIsNone(bad_resp.headers.get("access-control-allow-origin"))
+
     def test_logout_csrf_and_origin_protection(self) -> None:
         self._set_user_a()
         # Missing CSRF

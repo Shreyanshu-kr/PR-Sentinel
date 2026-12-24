@@ -56,6 +56,7 @@ def create_app(security_store: Optional[SecurityStore] = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type", "Accept", "X-CSRF-Token"],
+        expose_headers=["Retry-After", "X-Error-Code"],
     )
 
     @app.middleware("http")
