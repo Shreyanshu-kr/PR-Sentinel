@@ -1,6 +1,8 @@
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from app.security.rate_limiter import enforce_github_rate_limit
 
 from app.schemas.github import (
     FileContentResponse,
@@ -22,7 +24,11 @@ from app.services.github_service import (
     resolve_repo_target,
 )
 
-router = APIRouter(prefix="/github", tags=["GitHub"])
+router = APIRouter(
+    prefix="/github",
+    tags=["GitHub"],
+    dependencies=[Depends(enforce_github_rate_limit)],
+)
 
 
 def _raise_http_error(exc: GitHubServiceError) -> None:

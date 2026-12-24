@@ -5,6 +5,8 @@ from typing import Any, Callable, Optional
 from pydantic import ValidationError
 
 from app.core.config import settings
+from app.security.rate_limiter import LeaseGuard
+from app.security.store import SecurityStore
 from app.schemas.review import (
     FileReviewRequest,
     FileReviewResponse,
@@ -382,6 +384,8 @@ def review_file(
     request: FileReviewRequest,
     provider: Optional[AIReviewProvider] = None,
     static_analysis_runner: Optional[StaticAnalysisRunner] = None,
+    security_store: Optional[SecurityStore] = None,
+    lease_guard: Optional[LeaseGuard] = None,
 ) -> FileReviewResponse:
     """Validate input, run static scanners + AI review, and return unified findings."""
     file_path, source_code, language, total_lines = _validate_request(request)
@@ -395,7 +399,10 @@ def review_file(
         resolved_language,
     )
 
-    active_provider = provider or GeminiReviewProvider()
+    active_provider = provider or GeminiReviewProvider(
+        security_store=security_store,
+        lease_guard=lease_guard,
+    )
     raw_response = active_provider.generate_review(SYSTEM_INSTRUCTION, prompt)
 
     ai_response = _parse_and_normalize_response(

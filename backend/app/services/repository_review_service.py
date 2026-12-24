@@ -1,8 +1,11 @@
+import threading
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable, Optional
 
 from app.core.config import settings
+from app.security.rate_limiter import LeaseGuard
+from app.security.store import SecurityStore
 from app.schemas.github import FileContentResponse, RepositoryInfo, RepositoryTreeResponse
 from app.schemas.repository_review import (
     CategoryCounts,
@@ -22,7 +25,12 @@ from app.schemas.review import (
     StaticAnalysisStatus,
     StaticAnalysisSummary,
 )
-from app.services.ai_provider import AIReviewProvider, ReviewServiceError
+from app.services.ai_provider import (
+    AIReviewProvider,
+    GeminiBudgetExceeded,
+    ReviewLeaseLostError,
+    ReviewServiceError,
+)
 from app.services.github_service import (
     GitHubServiceError,
     fetch_file_content,
@@ -221,6 +229,8 @@ def review_repository(
     file_reviewer: Optional[FileReviewer] = None,
     ai_provider: Optional[AIReviewProvider] = None,
     static_analysis_runner: Optional[StaticAnalysisRunner] = None,
+    security_store: Optional[SecurityStore] = None,
+    lease_guard: Optional[LeaseGuard] = None,
 ) -> RepositoryReviewResponse:
     """Discover eligible files, run bounded AI + static analysis, and aggregate findings."""
     owner, repo = parse_github_url(request.url)
@@ -238,6 +248,8 @@ def review_repository(
                 file_req,
                 provider=ai_provider,
                 static_analysis_runner=static_analysis_runner,
+                security_store=security_store,
+                lease_guard=lease_guard,
             )
 
     repo_info = active_info_fetcher(owner, repo)
@@ -267,13 +279,32 @@ def review_repository(
             "not all files were discovered."
         )
 
+    abort_event = threading.Event()
+    abort_error_lock = threading.Lock()
+    captured_abort_error: list[ReviewServiceError] = []
+
+    def _should_abort() -> bool:
+        return abort_event.is_set() or (lease_guard is not None and lease_guard.is_lost())
+
+    def _record_abort(exc: ReviewServiceError) -> None:
+        with abort_error_lock:
+            if not captured_abort_error:
+                captured_abort_error.append(exc)
+        abort_event.set()
+
     def _process_one(path: str) -> tuple[str, Optional[FileReviewResponse], Optional[SkippedFile], Optional[str]]:
+        if _should_abort():
+            return path, None, None, None
+
         try:
             content_resp = active_file_fetcher(owner, repo, path, target_branch)
         except (GitHubServiceError, ReviewServiceError) as exc:
             return path, None, None, f"Failed to fetch {path}: {exc}"
         except Exception:
             return path, None, None, f"Unexpected error while fetching {path}."
+
+        if _should_abort():
+            return path, None, None, None
 
         if content_resp.is_binary or content_resp.content is None:
             return path, None, SkippedFile(path=path, reason="Binary or unreadable file"), None
@@ -301,6 +332,9 @@ def review_repository(
                 )
             )
             return path, review_resp, None, None
+        except (GeminiBudgetExceeded, ReviewLeaseLostError) as exc:
+            _record_abort(exc)
+            raise
         except ReviewServiceError as exc:
             return path, None, None, f"Review failed for {path}: {exc}"
         except Exception:
@@ -318,7 +352,17 @@ def review_repository(
                 executor.submit(_process_one, item.path) for item in eligible_files
             ]
             for future in as_completed(futures):
-                _path, review_resp, runtime_skip, warning_msg = future.result()
+                if _should_abort():
+                    for pending in futures:
+                        pending.cancel()
+                    break
+                try:
+                    _path, review_resp, runtime_skip, warning_msg = future.result()
+                except (GeminiBudgetExceeded, ReviewLeaseLostError) as exc:
+                    _record_abort(exc)
+                    for pending in futures:
+                        pending.cancel()
+                    break
                 if runtime_skip is not None:
                     skipped_files.append(runtime_skip)
                 elif warning_msg is not None:
@@ -329,6 +373,13 @@ def review_repository(
                     all_findings.extend(review_resp.findings)
                     if review_resp.static_analysis is not None:
                         static_summaries.append(review_resp.static_analysis)
+
+        if captured_abort_error:
+            raise captured_abort_error[0]
+        if lease_guard is not None and lease_guard.is_lost():
+            raise ReviewLeaseLostError(
+                "Repository review stopped because concurrency lease ownership was lost."
+            )
 
     deduped_findings = _deduplicate_repository_findings(all_findings)
     severity_counts = _count_severities(deduped_findings)

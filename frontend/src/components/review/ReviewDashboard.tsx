@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react'
-import { AlertCircle, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import type { ReviewResponse } from '../../types/review'
+import type { ReviewErrorState } from '../../utils/reviewErrors'
 import FindingsList from './FindingsList'
+import ReviewErrorAlert from './ReviewErrorAlert'
 import ReviewFilters, { type ReviewFilterState } from './ReviewFilters'
 import ReviewSummary from './ReviewSummary'
 import ScannerStatus from './ScannerStatus'
@@ -9,9 +11,10 @@ import ScannerStatus from './ScannerStatus'
 interface ReviewDashboardProps {
   review: ReviewResponse | null
   loading: boolean
-  error: string | null
+  error: ReviewErrorState | null
   filePath: string | null
   onJumpToLine?: (lineNumber: number) => void
+  onRetry?: () => void
 }
 
 const DEFAULT_FILTERS: ReviewFilterState = {
@@ -27,6 +30,7 @@ export default function ReviewDashboard({
   error,
   filePath,
   onJumpToLine,
+  onRetry,
 }: ReviewDashboardProps) {
   const [filters, setFilters] = useState<ReviewFilterState>(DEFAULT_FILTERS)
 
@@ -80,39 +84,39 @@ export default function ReviewDashboard({
             <p className="mt-1 font-mono text-xs text-slate-500">{filePath}</p>
           )}
         </div>
-      ) : error ? (
-        <div
-          role="alert"
-          className="flex items-start gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200"
-        >
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
-          <div>
-            <p className="font-semibold">Code review failed</p>
-            <p className="mt-1 text-xs text-rose-200/90">{error}</p>
-          </div>
-        </div>
-      ) : review ? (
+      ) : (
         <>
-          <ReviewSummary review={review} />
-          <ScannerStatus staticAnalysis={review.static_analysis} />
-          {review.findings.length > 0 && (
-            <ReviewFilters
-              filters={filters}
-              matchedCount={filteredFindings.length}
-              totalCount={review.findings.length}
-              onChange={setFilters}
-              onReset={() => setFilters(DEFAULT_FILTERS)}
+          {error && (
+            <ReviewErrorAlert
+              error={error}
+              onRetry={onRetry}
+              headingPrefix="Code review"
             />
           )}
-          <FindingsList
-            findings={filteredFindings}
-            hasActiveFilters={hasActiveFilters}
-            totalCount={review.findings.length}
-            onJumpToLine={onJumpToLine}
-            onResetFilters={() => setFilters(DEFAULT_FILTERS)}
-          />
+          {review && (
+            <>
+              <ReviewSummary review={review} />
+              <ScannerStatus staticAnalysis={review.static_analysis} />
+              {review.findings.length > 0 && (
+                <ReviewFilters
+                  filters={filters}
+                  matchedCount={filteredFindings.length}
+                  totalCount={review.findings.length}
+                  onChange={setFilters}
+                  onReset={() => setFilters(DEFAULT_FILTERS)}
+                />
+              )}
+              <FindingsList
+                findings={filteredFindings}
+                hasActiveFilters={hasActiveFilters}
+                totalCount={review.findings.length}
+                onJumpToLine={onJumpToLine}
+                onResetFilters={() => setFilters(DEFAULT_FILTERS)}
+              />
+            </>
+          )}
         </>
-      ) : null}
+      )}
     </section>
   )
 }

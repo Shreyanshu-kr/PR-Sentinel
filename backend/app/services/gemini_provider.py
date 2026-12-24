@@ -1,9 +1,14 @@
+import logging
 from typing import Any, Optional
 from urllib.parse import quote
 
 import httpx
 
+logger = logging.getLogger(__name__)
+
 from app.core.config import settings
+from app.security.rate_limiter import GEMINI_DAILY_BUDGET_KEY, LeaseGuard
+from app.security.store import SecurityStore
 from app.services.ai_provider import (
     AIProviderConfigError,
     AIProviderModelUnavailableError,
@@ -11,6 +16,8 @@ from app.services.ai_provider import (
     AIProviderResponseError,
     AIProviderTimeoutError,
     AIReviewProvider,
+    GeminiBudgetExceeded,
+    ReviewLeaseLostError,
 )
 
 # JSON schema passed to Gemini to enforce structured review output
@@ -73,6 +80,9 @@ class GeminiReviewProvider(AIReviewProvider):
         base_url: Optional[str] = None,
         timeout: Optional[float] = None,
         client: Optional[httpx.Client] = None,
+        security_store: Optional[SecurityStore] = None,
+        daily_budget_limit: Optional[int] = None,
+        lease_guard: Optional[LeaseGuard] = None,
     ) -> None:
         self._api_key = api_key if api_key is not None else settings.gemini_api_key
         self._model = (model if model is not None else settings.gemini_model).strip()
@@ -81,6 +91,13 @@ class GeminiReviewProvider(AIReviewProvider):
         ).rstrip("/")
         self._timeout = timeout if timeout is not None else settings.ai_request_timeout
         self._client = client
+        self._security_store = security_store
+        self._daily_budget_limit = (
+            daily_budget_limit
+            if daily_budget_limit is not None
+            else settings.daily_gemini_call_budget
+        )
+        self._lease_guard = lease_guard
 
     def generate_review(self, system_instruction: str, user_prompt: str) -> str:
         if not self._api_key:
@@ -121,8 +138,61 @@ class GeminiReviewProvider(AIReviewProvider):
         own_client = self._client is None
         active_client = self._client or httpx.Client(timeout=self._timeout)
 
+        reservation_id: Optional[str] = None
+        dispatch_started = False
+
+        def _mark_dispatched() -> None:
+            nonlocal dispatch_started
+            dispatch_started = True
+
         try:
-            response = active_client.post(endpoint, headers=headers, json=payload)
+            # 1. Fast-fail before building/reserving if lease ownership is already lost.
+            if self._lease_guard is not None and self._lease_guard.is_lost():
+                raise ReviewLeaseLostError(
+                    "Review execution stopped because concurrency lease ownership was lost."
+                )
+
+            # 2. Build and validate the outbound HTTP request BEFORE reserving budget
+            # so local serialization/validation errors never consume budget units.
+            http_request = active_client.build_request(
+                "POST",
+                endpoint,
+                headers=headers,
+                json=payload,
+            )
+
+            # 3. Reserve one Gemini budget unit OUTSIDE the guard lock so store I/O
+            # never blocks lease-loss notification.
+            if self._security_store is not None:
+                reservation_result = self._security_store.reserve_gemini_budget(
+                    key=GEMINI_DAILY_BUDGET_KEY,
+                    limit=self._daily_budget_limit,
+                )
+                if not reservation_result.allowed or reservation_result.reservation is None:
+                    raise GeminiBudgetExceeded(
+                        "Global daily Gemini API call budget exceeded. "
+                        "Please try again after UTC midnight.",
+                        retry_after_seconds=reservation_result.retry_after_seconds,
+                    )
+                reservation_id = reservation_result.reservation.reservation_id
+
+            # 4 & 5. Atomically check lease ownership and commit dispatch_started = True
+            # inside the guard lock. If lease loss won the lock first, dispatch_started
+            # stays False and finally refunds the unused reservation exactly once.
+            if self._lease_guard is not None:
+                if not self._lease_guard.authorize_dispatch(on_authorized=_mark_dispatched):
+                    raise ReviewLeaseLostError(
+                        "Review execution stopped because concurrency lease ownership was lost."
+                    )
+            else:
+                dispatch_started = True
+
+            # 8. Network I/O executes OUTSIDE the guard lock.
+            # Once dispatch is authorized, any timeout, ambiguous transport error, or
+            # HTTP 4xx/5xx response is treated conservatively as consumed budget.
+            response = active_client.send(http_request)
+        except (GeminiBudgetExceeded, ReviewLeaseLostError):
+            raise
         except httpx.TimeoutException as exc:
             raise AIProviderTimeoutError(
                 "The AI review request timed out. Please try again."
@@ -132,6 +202,26 @@ class GeminiReviewProvider(AIReviewProvider):
                 "Unable to communicate with the Gemini API right now."
             ) from exc
         finally:
+            if reservation_id is not None and self._security_store is not None:
+                if dispatch_started:
+                    try:
+                        self._security_store.settle_gemini_budget(reservation_id)
+                    except Exception:
+                        # Keep the reservation conservatively counted as RESERVED;
+                        # never mask the Gemini response or original provider exception.
+                        logger.warning(
+                            "Failed to settle Gemini budget reservation; "
+                            "unit remains conservatively reserved."
+                        )
+                else:
+                    try:
+                        self._security_store.refund_gemini_budget(reservation_id)
+                    except Exception:
+                        # Never mask the original pre-dispatch exception or decrement unsafely.
+                        logger.warning(
+                            "Failed to refund pre-dispatch Gemini budget reservation; "
+                            "unit remains conservatively reserved."
+                        )
             if own_client:
                 active_client.close()
 

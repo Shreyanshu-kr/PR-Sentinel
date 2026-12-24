@@ -503,7 +503,33 @@ class TestAdvancedReviewPhase32(unittest.TestCase):
 
 class TestReviewRoute(unittest.TestCase):
     def setUp(self) -> None:
-        self.client = TestClient(app)
+        import time
+        from app.core.config import settings as app_settings
+        from app.main import create_app
+        from app.security.in_memory_store import InMemorySecurityStore
+        from app.security.store import SessionRecord
+
+        self.store = InMemorySecurityStore()
+        now = time.time()
+        self.session = SessionRecord(
+            session_id="test-review-session",
+            user_id="1",
+            username="reviewer",
+            avatar_url=None,
+            csrf_token="test-review-csrf",
+            created_at=now,
+            expires_at=now + 3600,
+        )
+        self.store.create_session(self.session, ttl_seconds=3600)
+        self.app = create_app(security_store=self.store)
+        self.client = TestClient(self.app)
+        self.client.cookies.set(app_settings.session_cookie_name, self.session.session_id)
+        self.client.headers.update(
+            {
+                "Origin": "http://localhost:5173",
+                "X-CSRF-Token": self.session.csrf_token,
+            }
+        )
 
     def test_review_route_registered(self) -> None:
         paths = set(app.openapi()["paths"].keys())

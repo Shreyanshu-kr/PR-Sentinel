@@ -2,9 +2,9 @@
 
 **AI-Powered Code Review & Repository Intelligence Platform**
 
-> Current stage: **Phase 3.5 — Full Repository AI Code Review**  
-> Analyze public GitHub repositories, inspect individual source files, and run bounded repository-wide or single-file code reviews combining Bandit, local Semgrep rules, and Google Gemini AI.  
-> RAG, GitHub OAuth, and PostgreSQL will be added in later phases.
+> Current stage: **Phase 3.6.2 — API Security, Redis Store & Production Deployment Readiness**
+> Analyze public GitHub repositories, inspect individual source files, and run authenticated, rate-limited repository-wide or single-file code reviews combining Bandit, local Semgrep rules, and Google Gemini AI.
+> See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for provider-neutral production deployment instructions.
 
 ---
 
@@ -415,6 +415,8 @@ Returns `repository`, `branch`, `overall_status` (`passed`, `needs_attention`, o
 
 ## Production Startup & Deployment Notes
 
+For the complete provider-neutral production deployment checklist (environment validation, GitHub OAuth app setup, Redis/TLS, multi-worker rules, HTTPS/cookie requirements, smoke tests, and troubleshooting), see **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
+
 **Backend (do NOT use `--reload` in production):**
 ```powershell
 cd backend
@@ -431,8 +433,41 @@ npm run build
 
 Serve `frontend/dist` via a static host or reverse proxy (Nginx, Caddy, Vercel, Netlify, etc.), and configure `BACKEND_CORS_ORIGINS` on the backend to include only your deployed frontend origin.
 
-### Deployment Security Limitations
-- Endpoints are currently unauthenticated; placing PR Sentinel directly on the public internet without rate limiting, authentication, or a reverse proxy exposes Gemini API quota and GitHub rate limits to abuse.
+### Shared SecurityStore (Redis vs. In-Memory)
+
+- **Development default:** When `REDIS_URL` is unset and `ENVIRONMENT=development`, the backend uses `InMemorySecurityStore` (single-process only; no Redis server required for local development or ordinary unit tests).
+- **Multi-worker production requirement:** Multi-worker production deployments **must** configure `REDIS_URL` (supporting `redis://` and TLS `rediss://`) or inject another shared `SecurityStore` so OAuth states, sessions, rate limits, daily quotas, concurrency leases, and the global Gemini daily budget are enforced consistently across all workers. An in-memory store is **not** distributed.
+- **Single-worker exception:** `ALLOW_IN_MEMORY_STORE_IN_PRODUCTION=true` opts into `InMemorySecurityStore` strictly for an intentional single-worker deployment. It does **not** detect or enforce worker count and is unsafe with `--workers > 1`.
+- **Fail-safe Redis behavior:** If `REDIS_URL` is configured, the backend validates the URL, opens a connection pool on startup, verifies connectivity with `PING` in FastAPI's lifespan handler, and closes the pool on shutdown. It **never** silently falls back to `InMemorySecurityStore` when Redis is unreachable or misconfigured.
+- **Readiness vs. liveness:** `GET /api/health` checks basic process liveness; `GET /api/ready` verifies `SecurityStore` readiness (calling Redis `PING` when Redis is configured) and returns HTTP `503` without exposing credentials or host secrets when unavailable.
+
+**Redis environment variables (`backend/.env`):**
+```dotenv
+REDIS_URL=redis://127.0.0.1:6379/0
+REDIS_KEY_PREFIX=pr_sentinel
+REDIS_SOCKET_TIMEOUT=2.0
+REDIS_CONNECT_TIMEOUT=2.0
+REDIS_MAX_CONNECTIONS=20
+ALLOW_IN_MEMORY_STORE_IN_PRODUCTION=false
+```
+
+**Local Redis startup (Docker example):**
+```powershell
+docker run --rm -p 6379:6379 redis:7-alpine
+```
+
+**Running Redis integration tests locally:**
+```powershell
+cd backend
+$env:TEST_REDIS_URL="redis://127.0.0.1:6379/15"
+.\.venv\Scripts\python.exe -m unittest tests.test_redis_security_store -v
+```
+When no Redis server is reachable at `TEST_REDIS_URL`, integration tests are explicitly skipped while unit/contract tests still run. GitHub Actions CI starts a disposable `redis:7-alpine` service container and runs all Redis integration tests automatically.
+
+### Deployment Security Notes
+- Use HTTPS in production so `SESSION_COOKIE_SECURE=true` protects OAuth correlation and session cookies.
+- All workers must share the same `REDIS_URL` and `REDIS_KEY_PREFIX`.
+- Note: `RedisSecurityStore` uses multi-key Lua scripts for Gemini budget reservations and is designed for a single Redis primary / managed primary endpoint (it does not claim Redis Cluster hash-slot compatibility).
 - Repository review runs synchronously within bounded per-request limits (`REPO_REVIEW_MAX_FILES=10`, `REPO_REVIEW_MAX_FILE_BYTES=65536`, `REPO_REVIEW_MAX_TOTAL_BYTES=262144`) without a persistent database or background job queue.
 
 ---

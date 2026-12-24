@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ShieldCheck, FileCode2, FolderGit2, ShieldAlert } from 'lucide-react'
+import AuthControls from './components/auth/AuthControls'
 import CodeViewer from './components/github/CodeViewer'
 import RepositoryExplorer from './components/github/RepositoryExplorer'
 import RepositoryInput from './components/github/RepositoryInput'
 import RepositoryOverview from './components/github/RepositoryOverview'
 import RepositoryReviewDashboard from './components/review/RepositoryReviewDashboard'
 import ReviewDashboard from './components/review/ReviewDashboard'
+import { AuthProvider, useAuth } from './context/AuthContext'
 import {
+  ApiError,
   fetchHealth,
   fetchRepository,
   fetchRepositoryFile,
@@ -19,10 +22,20 @@ import type {
   RepositoryTreeResponse,
 } from './types/github'
 import type { RepositoryReviewResponse, ReviewResponse } from './types/review'
+import { toReviewErrorState, type ReviewErrorState } from './utils/reviewErrors'
 
 const HEALTH_POLL_INTERVAL_MS = 30_000
 
 export default function App() {
+  return (
+    <AuthProvider>
+      <DashboardContent />
+    </AuthProvider>
+  )
+}
+
+function DashboardContent() {
+  const { csrfToken, clearAuthState } = useAuth()
   const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'offline'>(
     'checking',
   )
@@ -41,11 +54,11 @@ export default function App() {
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null)
 
   const [reviewLoading, setReviewLoading] = useState(false)
-  const [reviewError, setReviewError] = useState<string | null>(null)
+  const [reviewError, setReviewError] = useState<ReviewErrorState | null>(null)
   const [reviewResult, setReviewResult] = useState<ReviewResponse | null>(null)
 
   const [repoReviewLoading, setRepoReviewLoading] = useState(false)
-  const [repoReviewError, setRepoReviewError] = useState<string | null>(null)
+  const [repoReviewError, setRepoReviewError] = useState<ReviewErrorState | null>(null)
   const [repoReviewResult, setRepoReviewResult] =
     useState<RepositoryReviewResponse | null>(null)
 
@@ -220,6 +233,16 @@ export default function App() {
       return
     }
 
+    if (!csrfToken) {
+      setReviewError({
+        id: ++activeReviewRequestRef.current,
+        status: 401,
+        code: 'missing_csrf_token',
+        message: 'Please sign in with GitHub before running a review.',
+      })
+      return
+    }
+
     const requestId = ++activeReviewRequestRef.current
     if (reviewAbortRef.current) {
       reviewAbortRef.current.abort()
@@ -229,7 +252,6 @@ export default function App() {
 
     setReviewLoading(true)
     setReviewError(null)
-    setReviewResult(null)
     setHighlightedLine(null)
 
     try {
@@ -239,6 +261,7 @@ export default function App() {
           file_path: fileContent.path,
           language: fileContent.language !== 'text' ? fileContent.language : undefined,
         },
+        csrfToken,
         controller.signal,
       )
       if (activeReviewRequestRef.current !== requestId) return
@@ -246,9 +269,14 @@ export default function App() {
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return
       if (activeReviewRequestRef.current !== requestId) return
-      setReviewError(
-        err instanceof Error ? err.message : 'Unable to complete code review.',
-      )
+      if (
+        err instanceof ApiError &&
+        err.status === 401 &&
+        err.code !== 'missing_csrf_token'
+      ) {
+        clearAuthState()
+      }
+      setReviewError(toReviewErrorState(err, requestId))
     } finally {
       if (activeReviewRequestRef.current === requestId) {
         setReviewLoading(false)
@@ -257,10 +285,19 @@ export default function App() {
         }
       }
     }
-  }, [fileContent])
+  }, [fileContent, csrfToken, clearAuthState])
 
   const handleReviewRepository = useCallback(async () => {
     if (!repository) return
+    if (!csrfToken) {
+      setRepoReviewError({
+        id: ++activeRepoReviewRequestRef.current,
+        status: 401,
+        code: 'missing_csrf_token',
+        message: 'Please sign in with GitHub before running a review.',
+      })
+      return
+    }
 
     const requestId = ++activeRepoReviewRequestRef.current
     if (repoReviewAbortRef.current) {
@@ -271,7 +308,6 @@ export default function App() {
 
     setRepoReviewLoading(true)
     setRepoReviewError(null)
-    setRepoReviewResult(null)
 
     try {
       const result = await reviewRepository(
@@ -279,6 +315,7 @@ export default function App() {
           url: repository.html_url,
           branch: repository.default_branch,
         },
+        csrfToken,
         controller.signal,
       )
       if (activeRepoReviewRequestRef.current !== requestId) return
@@ -286,9 +323,14 @@ export default function App() {
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return
       if (activeRepoReviewRequestRef.current !== requestId) return
-      setRepoReviewError(
-        err instanceof Error ? err.message : 'Unable to complete repository review.',
-      )
+      if (
+        err instanceof ApiError &&
+        err.status === 401 &&
+        err.code !== 'missing_csrf_token'
+      ) {
+        clearAuthState()
+      }
+      setRepoReviewError(toReviewErrorState(err, requestId))
     } finally {
       if (activeRepoReviewRequestRef.current === requestId) {
         setRepoReviewLoading(false)
@@ -297,54 +339,57 @@ export default function App() {
         }
       }
     }
-  }, [repository])
+  }, [repository, csrfToken, clearAuthState])
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="sticky top-0 z-10 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
-              <ShieldCheck className="h-5 w-5" />
+        <header className="sticky top-0 z-10 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div>
+                <h1 className="text-base font-bold leading-none tracking-tight text-white">
+                  PR Sentinel
+                </h1>
+                <p className="mt-1 text-xs text-slate-400">
+                  Repository Intelligence &amp; Code Review · Phase 3.6
+                </p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-base font-bold leading-none tracking-tight text-white">
-                PR Sentinel
-              </h1>
-              <p className="mt-1 text-xs text-slate-400">
-                Repository Intelligence &amp; Code Review · Phase 3.6
-              </p>
-            </div>
-          </div>
 
-          <div
-            role="status"
-            aria-live="polite"
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
-              backendStatus === 'online'
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                : backendStatus === 'offline'
-                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-                  : 'border-slate-700 bg-slate-900 text-slate-400'
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                backendStatus === 'online'
-                  ? 'bg-emerald-400'
+            <div className="flex items-center gap-3">
+              <AuthControls />
+              <div
+                role="status"
+                aria-live="polite"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+                  backendStatus === 'online'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : backendStatus === 'offline'
+                      ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-400'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    backendStatus === 'online'
+                      ? 'bg-emerald-400'
+                      : backendStatus === 'offline'
+                        ? 'bg-rose-400'
+                        : 'bg-slate-400 animate-pulse'
+                  }`}
+                />
+                {backendStatus === 'online'
+                  ? 'API Online'
                   : backendStatus === 'offline'
-                    ? 'bg-rose-400'
-                    : 'bg-slate-400 animate-pulse'
-              }`}
-            />
-            {backendStatus === 'online'
-              ? 'API Online'
-              : backendStatus === 'offline'
-                ? 'API Offline'
-                : 'Connecting'}
+                    ? 'API Offline'
+                    : 'Connecting'}
+              </div>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
 
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
         <RepositoryInput
@@ -411,6 +456,7 @@ export default function App() {
               onOpenFindingLocation={(filePath, line) =>
                 void handleSelectFile(filePath, line)
               }
+              onRetry={() => void handleReviewRepository()}
             />
 
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
@@ -439,6 +485,7 @@ export default function App() {
               error={reviewError}
               filePath={selectedPath}
               onJumpToLine={(line) => setHighlightedLine(line)}
+              onRetry={() => void handleReviewFile()}
             />
           </>
         )}
