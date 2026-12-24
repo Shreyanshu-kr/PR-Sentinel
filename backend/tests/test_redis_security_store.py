@@ -131,6 +131,12 @@ class TestRedisConfigFactoryAndReadiness(unittest.TestCase):
         redis_settings = replace(
             settings,
             environment="production",
+            cors_origins=["https://app.example.com"],
+            frontend_app_url="https://app.example.com",
+            github_oauth_redirect_uri="https://api.example.com/api/auth/callback",
+            github_oauth_client_id="gh-prod-client-id",
+            github_oauth_client_secret="gh-prod-client-secret-value",
+            session_cookie_secure=True,
             redis_url="redis://127.0.0.1:6379/0",
         )
         with patch("app.main.settings", redis_settings), patch(

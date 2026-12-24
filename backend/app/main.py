@@ -9,7 +9,7 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.github import router as github_router
 from app.api.routes.health import router as health_router
 from app.api.routes.review import router as review_router
-from app.core.config import settings
+from app.core.config import settings, validate_production_settings
 from app.security.factory import resolve_security_store
 from app.security.redis_store import RedisSecurityStore
 from app.security.store import SecurityStore
@@ -29,6 +29,12 @@ def create_app(security_store: Optional[SecurityStore] = None) -> FastAPI:
         settings,
         injected_store=security_store,
     )
+    try:
+        validate_production_settings(settings)
+    except Exception:
+        if owns_store and isinstance(resolved_store, RedisSecurityStore):
+            resolved_store.close()
+        raise
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -65,6 +71,11 @@ def create_app(security_store: Optional[SecurityStore] = None) -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
+        if settings.environment == "production":
+            response.headers.setdefault(
+                "Strict-Transport-Security",
+                "max-age=31536000; includeSubDomains",
+            )
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response

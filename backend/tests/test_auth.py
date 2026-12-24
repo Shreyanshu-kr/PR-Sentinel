@@ -496,6 +496,12 @@ class TestAuthRoutesAndProductionGuard(unittest.TestCase):
         prod_no_opt_in = replace(
             settings,
             environment="production",
+            cors_origins=["https://app.example.com"],
+            frontend_app_url="https://app.example.com",
+            github_oauth_redirect_uri="https://api.example.com/api/auth/callback",
+            github_oauth_client_id="gh-prod-client-id",
+            github_oauth_client_secret="gh-prod-client-secret-value",
+            session_cookie_secure=True,
             allow_in_memory_store_in_production=False,
         )
         # 1. Production + default in-memory store + opt-in false -> rejected
@@ -510,8 +516,7 @@ class TestAuthRoutesAndProductionGuard(unittest.TestCase):
 
         # 3. Production + explicitly injected InMemorySecurityStore + opt-in true -> allowed
         prod_opt_in = replace(
-            settings,
-            environment="production",
+            prod_no_opt_in,
             allow_in_memory_store_in_production=True,
         )
         with patch("app.main.settings", prod_opt_in):

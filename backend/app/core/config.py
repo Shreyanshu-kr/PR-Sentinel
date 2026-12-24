@@ -2,6 +2,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
@@ -204,3 +205,124 @@ class Settings:
 
 
 settings = Settings()
+
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+_PLACEHOLDER_VALUES = {
+    "changeme",
+    "change-me",
+    "change_me",
+    "placeholder",
+    "replace_me",
+    "replace-me",
+    "example",
+    "your-client-id",
+    "your_client_id",
+    "your-client-secret",
+    "your_client_secret",
+    "your_gemini_api_key_here",
+    "your-gemini-api-key-here",
+    "todo",
+    "xxx",
+}
+
+
+def _is_placeholder_secret(value: str) -> bool:
+    cleaned = value.strip().lower()
+    if not cleaned:
+        return True
+    if cleaned in _PLACEHOLDER_VALUES:
+        return True
+    if cleaned.startswith(("your_", "your-", "<")) or cleaned.endswith(">"):
+        return True
+    if "placeholder" in cleaned or "changeme" in cleaned or "your_gemini" in cleaned:
+        return True
+    return False
+
+
+def _validate_production_https_url(
+    raw: str,
+    var_name: str,
+    *,
+    require_origin_only: bool = False,
+    required_path_suffix: str | None = None,
+) -> None:
+    cleaned = raw.strip()
+    if not cleaned or "*" in cleaned or any(ch.isspace() for ch in cleaned):
+        raise ValueError(f"{var_name} must be a valid explicit HTTPS URL in production.")
+    try:
+        parsed = urlparse(cleaned)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"{var_name} is not a valid URL in production.") from exc
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"{var_name} must use HTTPS in production.")
+    if not parsed.hostname:
+        raise ValueError(f"{var_name} must include a hostname in production.")
+    if parsed.hostname.lower() in _LOOPBACK_HOSTS:
+        raise ValueError(f"{var_name} must not point to localhost or loopback in production.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError(f"{var_name} must not contain credentials in production.")
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError(f"{var_name} contains an invalid port in production.")
+    if parsed.params or parsed.query or parsed.fragment:
+        raise ValueError(f"{var_name} must not include query parameters or fragments in production.")
+    if require_origin_only and parsed.path not in {"", "/"}:
+        raise ValueError(f"{var_name} must be an origin without a path in production.")
+    if required_path_suffix and not parsed.path.endswith(required_path_suffix):
+        raise ValueError(
+            f"{var_name} must end with '{required_path_suffix}' in production."
+        )
+
+
+def validate_production_settings(app_settings: Settings) -> None:
+    """Validate mandatory security settings when ENVIRONMENT=production.
+
+    Never echoes secret values, URLs containing credentials, or tokens in error messages.
+    """
+    if app_settings.environment != "production":
+        return
+
+    if not app_settings.cors_origins:
+        raise ValueError(
+            "BACKEND_CORS_ORIGINS must specify at least one explicit HTTPS origin in production."
+        )
+    for origin in app_settings.cors_origins:
+        _validate_production_https_url(
+            origin,
+            "BACKEND_CORS_ORIGINS",
+            require_origin_only=True,
+        )
+
+    _validate_production_https_url(
+        app_settings.frontend_app_url,
+        "FRONTEND_APP_URL",
+    )
+    _validate_production_https_url(
+        app_settings.github_oauth_redirect_uri,
+        "GITHUB_OAUTH_REDIRECT_URI",
+        required_path_suffix="/api/auth/callback",
+    )
+
+    if not app_settings.session_cookie_secure:
+        raise ValueError("SESSION_COOKIE_SECURE must be true in production.")
+
+    if not app_settings.github_oauth_client_id or _is_placeholder_secret(
+        app_settings.github_oauth_client_id
+    ):
+        raise ValueError(
+            "GITHUB_OAUTH_CLIENT_ID must be set to a valid non-placeholder value in production."
+        )
+
+    if not app_settings.github_oauth_client_secret or _is_placeholder_secret(
+        app_settings.github_oauth_client_secret
+    ):
+        raise ValueError(
+            "GITHUB_OAUTH_CLIENT_SECRET must be set to a valid non-placeholder value in production."
+        )
+
+    if app_settings.gemini_api_key is not None and _is_placeholder_secret(
+        app_settings.gemini_api_key
+    ):
+        raise ValueError(
+            "GEMINI_API_KEY must not be a placeholder value in production."
+        )
